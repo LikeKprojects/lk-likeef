@@ -759,6 +759,80 @@
     return "Сейчас отвечает локальный режим: языковая модель недоступна, и придумывать ответ за неё я не буду.\n\nЧто работает без модели: вставьте текст в левое поле и попросите «перескажи», «ключевые слова» или «тональность». Свободный диалог включится, когда сервер получит рабочий ключ к модели.";
   }
 
+  var WIKI_API = "https://ru.wikipedia.org/w/api.php";
+
+  function wikiLookup(query) {
+    var q = (query || "").trim();
+    if (!q) return Promise.reject(new Error("Введите тему или вопрос — по чему искать."));
+
+    var searchUrl = WIKI_API + "?action=query&list=search&format=json&origin=*&srlimit=1&srsearch=" +
+      encodeURIComponent(q);
+
+    return fetch(searchUrl).then(function (r) {
+      return r.json();
+    }).then(function (data) {
+      var hits = data && data.query && data.query.search;
+      if (!hits || !hits.length) throw new Error("По запросу «" + q + "» в Википедии ничего не нашлось.");
+      var page = hits[0];
+
+      var extractUrl = WIKI_API + "?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=" +
+        encodeURIComponent(page.title);
+
+      return fetch(extractUrl).then(function (r) {
+        return r.json();
+      }).then(function (d) {
+        var pages = d && d.query && d.query.pages;
+        var first = pages ? pages[Object.keys(pages)[0]] : null;
+        var text = first && first.extract ? first.extract.trim() : "";
+        if (!text) text = (page.snippet || "").replace(/<[^>]+>/g, "");
+        return {
+          title: page.title,
+          extract: text,
+          url: "https://ru.wikipedia.org/?curid=" + page.pageid
+        };
+      });
+    });
+  }
+
+  function runWiki() {
+    var q = ($("question").value || "").trim();
+    if (!q) {
+      chatStatus.textContent = "Введите тему в поле вопроса — например, «фотосинтез».";
+      chatStatus.className = "status-line status-line--err";
+      return;
+    }
+
+    var btn = $("wiki-btn");
+    chatStatus.textContent = "Ищу в Википедии…";
+    chatStatus.className = "status-line";
+    if (btn) btn.disabled = true;
+
+    wikiLookup(q).then(function (res) {
+      chatStatus.textContent = "Найдено: " + res.title;
+      chatStatus.className = "status-line status-line--ok";
+
+      var body = res.extract.length > 1500 ? res.extract.slice(0, 1500) + "…" : res.extract;
+      var nodes = [
+        el("p", "result-title", res.title),
+        el("p", "result-text", body)
+      ];
+
+      var link = el("a", "hint", "Открыть статью в Википедии");
+      link.href = res.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      nodes.push(link);
+      nodes.push(el("p", "hint", "Текст Википедии — CC BY-SA 4.0. Это выдержка из статьи, а не ответ языковой модели."));
+
+      showResult(nodes, "википедия");
+    }).catch(function (err) {
+      chatStatus.textContent = err.message;
+      chatStatus.className = "status-line status-line--err";
+    }).then(function () {
+      if (btn) btn.disabled = false;
+    });
+  }
+
   function runChat() {
     var base = ($("api-url").value || "").trim().replace(/\/+$/, "");
     if (!base) {
@@ -798,7 +872,16 @@
       chatStatus.textContent = "Ответ получен · " + (r.data.provider || "модель") +
         (r.left ? " · осталось запросов: " + r.left : "");
       chatStatus.className = "status-line status-line--ok";
-      showResult([el("p", "result-text", r.data.answer)], r.data.provider || "модель");
+
+      var chatNodes = [el("p", "result-text", r.data.answer)];
+      if (r.data && r.data.source && r.data.source.url) {
+        var src = el("a", "hint", "Источник: " + r.data.source.title);
+        src.href = r.data.source.url;
+        src.target = "_blank";
+        src.rel = "noopener";
+        chatNodes.push(src);
+      }
+      showResult(chatNodes, r.data.provider || "модель");
     }).catch(function (err) {
       var msg = err instanceof TypeError
         ? "Сервер недоступен: проверьте адрес, CORS и что воркер развёрнут."
@@ -812,6 +895,11 @@
     }).then(function () {
       runBtn.disabled = false;
     });
+  }
+
+  var wikiBtn = $("wiki-btn");
+  if (wikiBtn) {
+    wikiBtn.addEventListener("click", runWiki);
   }
 
   if (runBtn) {

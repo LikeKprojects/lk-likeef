@@ -268,6 +268,52 @@ async function askGemini(env, messages) {
   return { text, provider: "gemini:" + model };
 }
 
+/* ---------- Википедия как источник ---------- */
+
+const WIKI_API = "https://ru.wikipedia.org/w/api.php";
+const WIKI_UA = "LikeEF/1.0 (+https://likekprojects.github.io/lk-likeef/)";
+
+async function wikiLookup(query) {
+  const q = String(query || "").slice(0, 200).trim();
+  if (q.length < 3) return null;
+
+  const searchUrl =
+    WIKI_API + "?action=query&list=search&format=json&origin=*&srlimit=1&srsearch=" + encodeURIComponent(q);
+
+  const sres = await fetch(searchUrl, {
+    headers: { "User-Agent": WIKI_UA },
+    signal: AbortSignal.timeout(4000)
+  });
+  if (!sres.ok) return null;
+
+  const sdata = await sres.json();
+  const hit = sdata && sdata.query && sdata.query.search && sdata.query.search[0];
+  if (!hit) return null;
+
+  const extractUrl =
+    WIKI_API +
+    "?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=" +
+    encodeURIComponent(hit.title);
+
+  const eres = await fetch(extractUrl, {
+    headers: { "User-Agent": WIKI_UA },
+    signal: AbortSignal.timeout(4000)
+  });
+  if (!eres.ok) return null;
+
+  const edata = await eres.json();
+  const pages = edata && edata.query && edata.query.pages;
+  const first = pages ? pages[Object.keys(pages)[0]] : null;
+  const extract = first && first.extract ? String(first.extract).trim().slice(0, 1500) : "";
+  if (!extract) return null;
+
+  return {
+    title: hit.title,
+    extract,
+    url: "https://ru.wikipedia.org/?curid=" + hit.pageid
+  };
+}
+
 function providerChain(env) {
   const configured = (env.PROVIDER_ORDER || "gigachat,pollinations,cloudflare,groq,openrouter")
     .split(",")
@@ -297,6 +343,20 @@ async function handleChat(request, env, cors) {
   }
 
   const messages = buildMessages(body || {});
+
+  let wiki = null;
+  try {
+    wiki = await wikiLookup((body && body.prompt) || (body && body.context) || "");
+  } catch (e) {
+    wiki = null;
+  }
+  if (wiki && messages.length) {
+    const last = messages[messages.length - 1];
+    last.content +=
+      "\n\nСправка из Википедии («" + wiki.title + "»):\n" + wiki.extract +
+      "\n\nОпирайся на справку, если она отвечает на вопрос. Если не отвечает — скажи прямо и не выдумывай.";
+  }
+
   const chain = providerChain(env);
   if (!chain.length) {
     return json({ error: "Ни один провайдер не настроен" }, 503, cors);
@@ -308,7 +368,15 @@ async function handleChat(request, env, cors) {
       const result = provider.name === "cloudflare"
         ? await askWorkersAI(env, messages)
         : await provider.run(messages);
-      return json({ answer: result.text, provider: result.provider }, 200, cors);
+      return json(
+        {
+          answer: result.text,
+          provider: result.provider,
+          source: wiki ? { title: wiki.title, url: wiki.url } : null
+        },
+        200,
+        cors
+      );
     } catch (e) {
       errors.push(provider.name + ": " + (e && e.message ? e.message : String(e)));
     }
