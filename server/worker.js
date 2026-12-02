@@ -130,13 +130,33 @@ async function askOpenRouter(env, messages) {
   );
 }
 
+async function askPollinations(env, messages) {
+  const model = env.POLLINATIONS_MODEL || "openai";
+  const res = await fetch("https://text.pollinations.ai/openai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, messages, temperature: 0.5 })
+  });
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error("pollinations ответил " + res.status + ": " + detail);
+  }
+
+  const data = await res.json();
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text) throw new Error("пустой ответ pollinations");
+  return { text, provider: "pollinations:" + model };
+}
+
 function providerChain(env) {
-  const configured = (env.PROVIDER_ORDER || "cloudflare,groq,openrouter")
+  const configured = (env.PROVIDER_ORDER || "pollinations,cloudflare,groq,openrouter")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
   const map = {
+    pollinations: (m) => askPollinations(env, m),
     cloudflare: () => askWorkersAI(env, null),
     groq: (m) => askGroq(env, m),
     openrouter: (m) => askOpenRouter(env, m)
@@ -194,6 +214,7 @@ export default {
         {
           ok: true,
           providers: {
+            pollinations: true,
             cloudflare: !!env.AI,
             groq: !!env.GROQ_API_KEY,
             openrouter: !!env.OPENROUTER_API_KEY

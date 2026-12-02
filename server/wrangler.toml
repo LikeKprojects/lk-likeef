@@ -11,8 +11,10 @@ binding = "AI"
 ALLOWED_ORIGINS = "https://likekprojects.github.io"
 # Сколько запросов в час с одного IP.
 RATE_LIMIT_PER_HOUR = "20"
-# Порядок провайдеров: cloudflare, groq, openrouter
-PROVIDER_ORDER = "cloudflare,groq,openrouter"
+# Порядок провайдеров: groq (ключ), pollinations, cloudflare, openrouter
+PROVIDER_ORDER = "groq,pollinations,cloudflare,openrouter"
+# Модель бесплатного провайдера без ключа
+POLLINATIONS_MODEL = "openai"
 # Модель Workers AI
 AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 

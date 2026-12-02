@@ -752,6 +752,7 @@
       if (!r.ok) {
         var msg = r.data && r.data.error ? r.data.error : "Ошибка " + r.status;
         if (r.status === 429) msg = "Лимит запросов исчерпан. Попробуйте позже.";
+        if (r.status === 502) msg = "Бесплатные лимиты провайдеров на сегодня исчерпаны. Они обновляются в 03:00 по Москве — после этого чат заработает сам.";
         throw new Error(msg);
       }
       chatStatus.textContent = "Ответ получен · " + (r.data.provider || "модель") +
