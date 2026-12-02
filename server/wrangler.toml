@@ -1,0 +1,25 @@
+name = "likeef-api"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Workers AI: привязка даёт бесплатный дневной лимит, ключ не нужен.
+[ai]
+binding = "AI"
+
+[vars]
+# Откуда разрешены запросы. Через запятую, можно несколько.
+ALLOWED_ORIGINS = "https://likekprojects.github.io"
+# Сколько запросов в час с одного IP.
+RATE_LIMIT_PER_HOUR = "20"
+# Порядок провайдеров: cloudflare, groq, openrouter
+PROVIDER_ORDER = "cloudflare,groq,openrouter"
+# Модель Workers AI
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+[[kv_namespaces]]
+binding = "RATE_LIMIT"
+id = "75ea44da11304581b1a73ec169a59e30"
+
+# Секреты задаются командами, в файл не пишутся:
+#   npx wrangler secret put GROQ_API_KEY
+#   npx wrangler secret put OPENROUTER_API_KEY

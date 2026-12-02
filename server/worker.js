@@ -1,0 +1,225 @@
+// LikeEF API — прослойка между сайтом и бесплатными ИИ-провайдерами.
+// Ключи живут здесь, в переменных окружения, а не в браузере.
+//
+// Цепочка: Cloudflare Workers AI (без ключа) → Groq → OpenRouter.
+// Если провайдер ответил ошибкой или лимитом, запрос уходит следующему.
+
+const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
+
+function json(data, status, extra) {
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: Object.assign({}, JSON_HEADERS, extra || {})
+  });
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get("Origin") || "";
+  const allowed = (env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let allow = "";
+  if (!allowed.length) allow = origin || "*";
+  else if (allowed.includes("*")) allow = "*";
+  else if (allowed.includes(origin)) allow = origin;
+
+  return {
+    "Access-Control-Allow-Origin": allow || allowed[0] || "",
+    "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+    Vary: "Origin"
+  };
+}
+
+async function rateLimit(env, ip) {
+  if (!env.RATE_LIMIT) return { ok: true, left: null };
+  const limit = parseInt(env.RATE_LIMIT_PER_HOUR || "20", 10);
+  const bucket = new Date().toISOString().slice(0, 13);
+  const key = "rl:" + ip + ":" + bucket;
+
+  try {
+    const current = parseInt((await env.RATE_LIMIT.get(key)) || "0", 10);
+    if (current >= limit) return { ok: false, left: 0, limit };
+    await env.RATE_LIMIT.put(key, String(current + 1), { expirationTtl: 3700 });
+    return { ok: true, left: Math.max(0, limit - current - 1), limit };
+  } catch (e) {
+    return { ok: true, left: null };
+  }
+}
+
+const SYSTEM_PROMPT =
+  "Ты — LikeEF, помощник по работе с текстом. Отвечай по-русски, кратко и по делу. " +
+  "Если данных не хватает или ты не уверен — скажи об этом прямо, не выдумывай факты.";
+
+function buildMessages(body) {
+  const messages = [];
+  messages.push({ role: "system", content: SYSTEM_PROMPT });
+
+  const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  history.forEach((m) => {
+    if (!m || !m.role || !m.content) return;
+    if (m.role !== "user" && m.role !== "assistant") return;
+    messages.push({ role: m.role, content: String(m.content).slice(0, 4000) });
+  });
+
+  const context = (body.context || "").toString().slice(0, 8000);
+  const prompt = (body.prompt || "").toString().slice(0, 4000);
+
+  const content = (context ? "Текст:\n" + context + "\n\n" : "") + (prompt || "Перескажи текст и выдели главное.");
+  messages.push({ role: "user", content: content });
+  return messages;
+}
+
+/* ---------- провайдеры ---------- */
+
+async function askWorkersAI(env, messages) {
+  if (!env.AI) throw new Error("Workers AI не подключён");
+  const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
+  const result = await env.AI.run(model, { messages, max_tokens: 800 });
+  const text =
+    (result && result.response) ||
+    (result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content);
+  if (!text) throw new Error("пустой ответ Workers AI");
+  return { text, provider: "cloudflare:" + model };
+}
+
+async function askOpenAICompatible(url, key, model, messages, providerName, extraHeaders) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: Object.assign(
+      { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      extraHeaders || {}
+    ),
+    body: JSON.stringify({ model, messages, temperature: 0.5, max_tokens: 800 })
+  });
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error(providerName + " ответил " + res.status + ": " + detail);
+  }
+
+  const data = await res.json();
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text) throw new Error("пустой ответ " + providerName);
+  return { text, provider: providerName };
+}
+
+async function askGroq(env, messages) {
+  if (!env.GROQ_API_KEY) throw new Error("Groq не настроен");
+  return askOpenAICompatible(
+    "https://api.groq.com/openai/v1/chat/completions",
+    env.GROQ_API_KEY,
+    env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    messages,
+    "groq"
+  );
+}
+
+async function askOpenRouter(env, messages) {
+  if (!env.OPENROUTER_API_KEY) throw new Error("OpenRouter не настроен");
+  return askOpenAICompatible(
+    "https://openrouter.ai/api/v1/chat/completions",
+    env.OPENROUTER_API_KEY,
+    env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+    messages,
+    "openrouter",
+    { "HTTP-Referer": env.SITE_URL || "https://likekprojects.github.io", "X-Title": "LikeEF" }
+  );
+}
+
+function providerChain(env) {
+  const configured = (env.PROVIDER_ORDER || "cloudflare,groq,openrouter")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const map = {
+    cloudflare: () => askWorkersAI(env, null),
+    groq: (m) => askGroq(env, m),
+    openrouter: (m) => askOpenRouter(env, m)
+  };
+
+  return configured.filter((name) => map[name]).map((name) => ({ name, run: map[name] }));
+}
+
+/* ---------- обработчики ---------- */
+
+async function handleChat(request, env, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (e) {
+    return json({ error: "Некорректный JSON" }, 400, cors);
+  }
+
+  const messages = buildMessages(body || {});
+  const chain = providerChain(env);
+  if (!chain.length) {
+    return json({ error: "Ни один провайдер не настроен" }, 503, cors);
+  }
+
+  const errors = [];
+  for (const provider of chain) {
+    try {
+      const result = provider.name === "cloudflare"
+        ? await askWorkersAI(env, messages)
+        : await provider.run(messages);
+      return json({ answer: result.text, provider: result.provider }, 200, cors);
+    } catch (e) {
+      errors.push(provider.name + ": " + (e && e.message ? e.message : String(e)));
+    }
+  }
+
+  return json(
+    { error: "Все провайдеры недоступны", details: errors },
+    502,
+    cors
+  );
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    if (url.pathname === "/api/health") {
+      return json(
+        {
+          ok: true,
+          providers: {
+            cloudflare: !!env.AI,
+            groq: !!env.GROQ_API_KEY,
+            openrouter: !!env.OPENROUTER_API_KEY
+          },
+          rateLimit: env.RATE_LIMIT ? parseInt(env.RATE_LIMIT_PER_HOUR || "20", 10) : null
+        },
+        200,
+        cors
+      );
+    }
+
+    if (url.pathname === "/api/chat" && request.method === "POST") {
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const limit = await rateLimit(env, ip);
+      if (!limit.ok) {
+        return json(
+          { error: "Слишком много запросов. Попробуйте позже.", limit: limit.limit },
+          429,
+          cors
+        );
+      }
+      const response = await handleChat(request, env, cors);
+      if (limit.left !== null) response.headers.set("X-RateLimit-Left", String(limit.left));
+      return response;
+    }
+
+    return json({ error: "Не найдено" }, 404, cors);
+  }
+};

@@ -221,6 +221,7 @@
     sentiment: "Грубая оценка тональности по словарю: сколько в тексте положительных и отрицательных слов.",
     qa: "Поиск ответа в тексте: выбираются предложения, наиболее близкие по словам к вашему вопросу.",
     format: "Приведение текста в порядок: лишние пробелы, пустые строки, тире и кавычки.",
+    chat: "Чат через сервер LikeEF: ключ модели хранится на сервере, браузер его не видит.",
     model: "Запрос к внешней модели по вашему ключу. Текст уйдёт провайдеру, которого вы укажете."
   };
 
@@ -230,6 +231,7 @@
     sentiment: "Тональность",
     qa: "Ответ по тексту",
     format: "Форматирование",
+    chat: "Чат с LikeEF",
     model: "Ответ модели"
   };
 
@@ -242,6 +244,8 @@
   var resultMeta = $("result-meta");
   var qaBox = $("qa-box");
   var modelBox = $("model-box");
+  var chatBox = $("chat-box");
+  var chatStatus = $("chat-status");
   var toolHint = $("tool-hint");
   var runBtn = $("run");
   var apiStatus = $("api-status");
@@ -256,16 +260,27 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tool"), function (t) {
       t.classList.toggle("is-active", t.getAttribute("data-tool") === name);
     });
-    qaBox.hidden = !(name === "qa" || name === "model");
+    qaBox.hidden = !(name === "qa" || name === "model" || name === "chat");
     modelBox.hidden = name !== "model";
+    chatBox.hidden = name !== "chat";
     resultTitle.textContent = TOOL_TITLES[name];
     toolHint.textContent = TOOL_HINTS[name];
-    $("question-label").textContent = name === "model" ? "Что спросить у модели" : "Ваш вопрос";
-    $("question").placeholder = name === "model"
-      ? "Например: перепиши этот текст короче и проще"
-      : "О чём говорится в третьем абзаце?";
-    runBtn.textContent = name === "model" ? "Спросить модель" : "Выполнить";
-    if (name === "model") loadModelSettings();
+
+    if (name === "model") {
+      $("question-label").textContent = "Что спросить у модели";
+      $("question").placeholder = "Например: перепиши этот текст короче и проще";
+      runBtn.textContent = "Спросить модель";
+      loadModelSettings();
+    } else if (name === "chat") {
+      $("question-label").textContent = "Сообщение";
+      $("question").placeholder = "Например: объясни этот текст простыми словами";
+      runBtn.textContent = "Отправить";
+      loadChatSettings();
+    } else {
+      $("question-label").textContent = "Ваш вопрос";
+      $("question").placeholder = "О чём говорится в третьем абзаце?";
+      runBtn.textContent = "Выполнить";
+    }
   }
 
   Array.prototype.forEach.call(document.querySelectorAll(".tool"), function (tool) {
@@ -691,6 +706,73 @@
     });
   }
 
+  var CHAT_URL_KEY = "likeef-api-url";
+
+  function loadChatSettings() {
+    try {
+      var saved = localStorage.getItem(CHAT_URL_KEY);
+      if (saved && !$("api-url").value) $("api-url").value = saved;
+    } catch (e) { /* игнорируем */ }
+  }
+
+  function saveChatUrl(url) {
+    try { localStorage.setItem(CHAT_URL_KEY, url); } catch (e) { /* игнорируем */ }
+  }
+
+  function runChat() {
+    var base = ($("api-url").value || "").trim().replace(/\/+$/, "");
+    if (!base) {
+      chatStatus.textContent = "Укажите адрес сервера LikeEF — без него чат не работает.";
+      chatStatus.className = "status-line status-line--err";
+      return;
+    }
+    saveChatUrl(base);
+
+    var prompt = ($("question").value || "").trim();
+    var context = sourceEl.value.trim();
+    if (!prompt && !context) {
+      chatStatus.textContent = "Введите сообщение или вставьте текст.";
+      chatStatus.className = "status-line status-line--err";
+      return;
+    }
+
+    chatStatus.textContent = "Отправляю запрос…";
+    chatStatus.className = "status-line";
+    runBtn.disabled = true;
+
+    fetch(base + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: prompt, context: context })
+    }).then(function (res) {
+      return res.json().then(function (data) {
+        return { ok: res.ok, status: res.status, data: data, left: res.headers.get("X-RateLimit-Left") };
+      });
+    }).then(function (r) {
+      if (!r.ok) {
+        var msg = r.data && r.data.error ? r.data.error : "Ошибка " + r.status;
+        if (r.status === 429) msg = "Лимит запросов исчерпан. Попробуйте позже.";
+        throw new Error(msg);
+      }
+      chatStatus.textContent = "Ответ получен · " + (r.data.provider || "модель") +
+        (r.left ? " · осталось запросов: " + r.left : "");
+      chatStatus.className = "status-line status-line--ok";
+      showResult([el("p", "result-text", r.data.answer)], r.data.provider || "модель");
+    }).catch(function (err) {
+      var msg = err instanceof TypeError
+        ? "Сервер недоступен: проверьте адрес, CORS и что воркер развёрнут."
+        : err.message;
+      chatStatus.textContent = msg;
+      chatStatus.className = "status-line status-line--err";
+      showResult([
+        el("p", "result-text", "Не удалось получить ответ."),
+        el("p", "hint", msg)
+      ], "ошибка");
+    }).then(function () {
+      runBtn.disabled = false;
+    });
+  }
+
   if (runBtn) {
     runBtn.addEventListener("click", function () {
       if (currentTool === "summary") runSummary();
@@ -698,6 +780,7 @@
       else if (currentTool === "sentiment") runSentiment();
       else if (currentTool === "qa") runQa();
       else if (currentTool === "format") runFormat();
+      else if (currentTool === "chat") runChat();
       else if (currentTool === "model") runModel();
     });
   }

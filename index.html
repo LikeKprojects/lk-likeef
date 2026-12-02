@@ -96,6 +96,7 @@
         <button class="tool" type="button" data-tool="sentiment">Тональность</button>
         <button class="tool" type="button" data-tool="qa">Вопрос по тексту</button>
         <button class="tool" type="button" data-tool="format">Форматирование</button>
+        <button class="tool" type="button" data-tool="chat">Чат</button>
         <button class="tool" type="button" data-tool="model">Своя модель</button>
       </div>
 
@@ -125,6 +126,18 @@
           <div class="panel__head">
             <h2 class="panel__title" id="result-title">Результат</h2>
             <span class="counter" id="result-meta"></span>
+          </div>
+
+          <div id="chat-box" hidden>
+            <div class="field">
+              <label class="label" for="api-url">Адрес сервера LikeEF</label>
+              <input class="input" id="api-url" placeholder="https://likeef-api.likeef.workers.dev" spellcheck="false" autocomplete="off" value="https://likeef-api.likeef.workers.dev">
+            </div>
+            <p class="hint">
+              Запрос идёт на ваш сервер: он сам решает, к какому провайдеру обратиться, и держит ключ у себя.
+              Браузер ключа не видит. Если сервер не настроен, чат не заработает — это нормально.
+            </p>
+            <p class="status-line" id="chat-status"></p>
           </div>
 
           <div id="model-box" hidden>
