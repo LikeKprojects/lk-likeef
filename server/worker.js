@@ -149,13 +149,134 @@ async function askPollinations(env, messages) {
   return { text, provider: "pollinations:" + model };
 }
 
+// GigaChat: свой OAuth, токен живёт 30 минут, поэтому кешируем в памяти изолята.
+let gigaToken = { value: "", expires: 0 };
+
+async function gigaChatToken(env) {
+  if (gigaToken.value && Date.now() < gigaToken.expires - 60000) return gigaToken.value;
+
+  const authKey = env.GIGACHAT_AUTH_KEY;
+  const clientId = env.GIGACHAT_CLIENT_ID;
+  const clientSecret = env.GIGACHAT_CLIENT_SECRET;
+
+  let basic;
+  if (authKey) basic = authKey.trim();
+  else if (clientId && clientSecret) basic = btoa(clientId.trim() + ":" + clientSecret.trim());
+  else throw new Error("GigaChat не настроен");
+
+  const res = await fetch("https://ngw.devices.sberbank.ru:9443/api/v2/oauth", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+      RqUID: crypto.randomUUID(),
+      Authorization: "Basic " + basic
+    },
+    body: "scope=" + (env.GIGACHAT_SCOPE || "GIGACHAT_API_PERS")
+  });
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error("GigaChat OAuth " + res.status + ": " + detail);
+  }
+
+  const data = await res.json();
+  if (!data || !data.access_token) throw new Error("GigaChat не выдал токен");
+
+  gigaToken = {
+    value: data.access_token,
+    expires: data.expires_at ? Number(data.expires_at) : Date.now() + 25 * 60 * 1000
+  };
+  return gigaToken.value;
+}
+
+async function askGigaChat(env, messages) {
+  const token = await gigaChatToken(env);
+  const res = await fetch("https://gigachat.devices.sberbank.ru/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: "Bearer " + token
+    },
+    body: JSON.stringify({
+      model: env.GIGACHAT_MODEL || "GigaChat",
+      messages,
+      temperature: 0.5,
+      max_tokens: 800
+    })
+  });
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error("gigachat ответил " + res.status + ": " + detail);
+  }
+
+  const data = await res.json();
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text) throw new Error("пустой ответ gigachat");
+  return { text, provider: "gigachat:" + (env.GIGACHAT_MODEL || "GigaChat") };
+}
+
+async function askGemini(env, messages) {
+  const key = env.GEMINI_API_KEY;
+  if (!key) throw new Error("Gemini не настроен");
+  const model = env.GEMINI_MODEL || "gemini-2.5-flash";
+
+  const system = messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n");
+
+  const contents = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => ({
+      role: m.role === "assistant" ? "model" : "user",
+      parts: [{ text: m.content }]
+    }));
+
+  const body = {
+    contents,
+    generationConfig: { temperature: 0.5, maxOutputTokens: 800 }
+  };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+
+  const res = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(model) +
+      ":generateContent",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body)
+    }
+  );
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error("gemini ответил " + res.status + ": " + detail);
+  }
+
+  const data = await res.json();
+  const candidate = data && data.candidates && data.candidates[0];
+  const parts = (candidate && candidate.content && candidate.content.parts) || [];
+  const text = parts
+    .map((p) => p.text || "")
+    .join("")
+    .trim();
+  if (!text) throw new Error("пустой ответ gemini");
+  return { text, provider: "gemini:" + model };
+}
+
 function providerChain(env) {
-  const configured = (env.PROVIDER_ORDER || "pollinations,cloudflare,groq,openrouter")
+  const configured = (env.PROVIDER_ORDER || "gigachat,pollinations,cloudflare,groq,openrouter")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
   const map = {
+    gemini: (m) => askGemini(env, m),
+    gigachat: (m) => askGigaChat(env, m),
     pollinations: (m) => askPollinations(env, m),
     cloudflare: () => askWorkersAI(env, null),
     groq: (m) => askGroq(env, m),
@@ -214,6 +335,8 @@ export default {
         {
           ok: true,
           providers: {
+            gemini: !!env.GEMINI_API_KEY,
+            gigachat: !!(env.GIGACHAT_AUTH_KEY || (env.GIGACHAT_CLIENT_ID && env.GIGACHAT_CLIENT_SECRET)),
             pollinations: true,
             cloudflare: !!env.AI,
             groq: !!env.GROQ_API_KEY,

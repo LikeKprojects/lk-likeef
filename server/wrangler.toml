@@ -11,8 +11,13 @@ binding = "AI"
 ALLOWED_ORIGINS = "https://likekprojects.github.io"
 # Сколько запросов в час с одного IP.
 RATE_LIMIT_PER_HOUR = "20"
-# Порядок провайдеров: groq (ключ), pollinations, cloudflare, openrouter
-PROVIDER_ORDER = "groq,pollinations,cloudflare,openrouter"
+# Порядок провайдеров: gemini (ключ), openrouter, pollinations, cloudflare, groq, gigachat
+PROVIDER_ORDER = "gemini,openrouter,pollinations,cloudflare,groq,gigachat"
+# Модель Gemini
+GEMINI_MODEL = "gemini-2.5-flash"
+# GigaChat: модель и тип доступа (PERS — для физлиц, B2B — для юрлиц)
+GIGACHAT_MODEL = "GigaChat"
+GIGACHAT_SCOPE = "GIGACHAT_API_PERS"
 # Модель бесплатного провайдера без ключа
 POLLINATIONS_MODEL = "openai"
 # Модель Workers AI
@@ -23,5 +28,6 @@ binding = "RATE_LIMIT"
 id = "75ea44da11304581b1a73ec169a59e30"
 
 # Секреты задаются командами, в файл не пишутся:
-#   npx wrangler secret put GROQ_API_KEY
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put GIGACHAT_AUTH_KEY     (строка Authorization из кабинета Сбера)
 #   npx wrangler secret put OPENROUTER_API_KEY
