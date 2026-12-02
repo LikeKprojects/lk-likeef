@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LikeEF — локальный ИИ-помощник для текста | LK</title>
+<meta name="description" content="LikeEF — ИИ-помощник для текста: краткое содержание, ключевые слова, тональность, ответы на вопросы по документу. Работает в браузере, без отправки данных.">
+<meta name="theme-color" content="#0a0912">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<section class="auth-screen" id="auth-screen">
+  <div class="auth-card">
+    <div class="auth-head">
+      <a class="brand" href="index.html">
+        <span class="brand__mark">LK</span>
+        <span>
+          <span class="brand__name">Like<span>EF</span></span>
+          <span class="brand__sub">local ai workspace</span>
+        </span>
+      </a>
+      <h1 id="auth-title">Создайте профиль</h1>
+      <p>ИИ-помощник для текста. Работает в браузере, данные никуда не уходят.</p>
+    </div>
+
+    <div class="auth-tabs">
+      <button class="auth-tab is-active" type="button" data-auth="register">Регистрация</button>
+      <button class="auth-tab" type="button" data-auth="login">Вход</button>
+    </div>
+
+    <p class="notice">
+      Это <b>локальный профиль</b>: он хранится только в этом браузере, пароль никуда не отправляется и сохраняется в виде хэша.
+      <b>Не используйте настоящий пароль.</b>
+    </p>
+
+    <form id="auth-form" autocomplete="off" novalidate>
+      <div class="field" id="name-field">
+        <label class="label" for="auth-name">Имя</label>
+        <input class="input" id="auth-name" maxlength="40" placeholder="Алекс">
+      </div>
+      <div class="field">
+        <label class="label" for="auth-email">Почта (необязательно)</label>
+        <input class="input" id="auth-email" type="email" placeholder="you@example.com">
+      </div>
+      <div class="field">
+        <label class="label" for="auth-pass">Пароль</label>
+        <input class="input" id="auth-pass" type="password" placeholder="минимум 6 символов">
+      </div>
+      <label class="checkbox" id="agree-row">
+        <input type="checkbox" id="auth-agree">
+        <span>Понимаю, что профиль локальный, и не ввожу настоящий пароль. Принимаю <a href="docs/terms.html">условия</a> и <a href="docs/privacy.html">политику конфиденциальности</a>.</span>
+      </label>
+      <p class="alert" id="auth-error"></p>
+      <button class="btn btn--primary btn--block" type="submit" id="auth-submit">Создать профиль</button>
+    </form>
+
+    <p class="auth-foot">Профиль можно удалить в любой момент: «Выйти» → «Удалить профиль».</p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <a class="brand" href="index.html">
+        <span class="brand__mark">LK</span>
+        <span>
+          <span class="brand__name">Like<span>EF</span></span>
+          <span class="brand__sub">local ai workspace</span>
+        </span>
+      </a>
+      <div class="topbar__right">
+        <div class="user-chip">
+          <span class="user-chip__avatar" id="user-avatar">?</span>
+          <span class="user-chip__name" id="user-name">—</span>
+        </div>
+        <button class="btn btn--ghost" id="logout" type="button">Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div class="wrap">
+      <div class="hero-mini">
+        <div>
+          <h1>ИИ-помощник для текста</h1>
+          <p>Суммирует, находит ключевые слова, оценивает тональность и отвечает на вопросы по вашему тексту. Всё считается в браузере.</p>
+        </div>
+        <button class="btn btn--ghost" id="example" type="button">Загрузить пример</button>
+      </div>
+
+      <div class="toolbar" role="tablist">
+        <button class="tool is-active" type="button" data-tool="summary">Кратко</button>
+        <button class="tool" type="button" data-tool="keywords">Ключевые слова</button>
+        <button class="tool" type="button" data-tool="sentiment">Тональность</button>
+        <button class="tool" type="button" data-tool="qa">Вопрос по тексту</button>
+        <button class="tool" type="button" data-tool="format">Форматирование</button>
+        <button class="tool" type="button" data-tool="model">Своя модель</button>
+      </div>
+
+      <div class="workspace">
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title">Текст</h2>
+            <span class="counter" id="counter">0 символов</span>
+          </div>
+          <textarea class="textarea" id="source" placeholder="Вставьте статью, переписку, заметки или инструкцию…"></textarea>
+
+          <div id="qa-box" hidden>
+            <div class="field" style="margin-top:12px">
+              <label class="label" for="question" id="question-label">Ваш вопрос</label>
+              <input class="input" id="question" placeholder="О чём говорится в третьем абзаце?">
+            </div>
+          </div>
+
+          <div class="actions">
+            <button class="btn btn--primary" id="run" type="button">Выполнить</button>
+            <button class="btn btn--ghost" id="clear" type="button">Очистить</button>
+          </div>
+          <p class="hint" id="tool-hint">Выберите инструмент и нажмите «Выполнить».</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title" id="result-title">Результат</h2>
+            <span class="counter" id="result-meta"></span>
+          </div>
+
+          <div id="model-box" hidden>
+            <div class="field">
+              <label class="label" for="api-key">API-ключ</label>
+              <input class="input" id="api-key" type="password" placeholder="sk-..." autocomplete="off">
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label class="label" for="api-base">Базовый URL</label>
+                <input class="input" id="api-base" value="https://api.openai.com/v1" spellcheck="false">
+              </div>
+              <div class="field">
+                <label class="label" for="api-model">Модель</label>
+                <input class="input" id="api-model" value="gpt-4o-mini" spellcheck="false">
+              </div>
+            </div>
+            <p class="hint">
+              Ключ хранится только в этом браузере. Запрос идёт напрямую провайдеру — если он блокирует браузерные запросы (CORS),
+              понадобится прокси. Подробнее — в <a href="docs/disclaimer.html">отказе от ответственности</a>.
+            </p>
+            <p class="status-line" id="api-status"></p>
+          </div>
+
+          <div class="result-box" id="result">
+            <div class="result-empty" id="result-empty">Здесь появится результат. Текст не покидает браузер.</div>
+            <div id="result-body" hidden></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="site-foot">
+        <div class="site-foot__inner">
+          <p><b>LK</b> · LikeEF — демонстрационный ИИ-помощник. Результаты могут быть неточными и не заменяют проверку человеком.</p>
+          <nav>
+            <a href="docs/terms.html">Условия</a>
+            <a href="docs/privacy.html">Конфиденциальность</a>
+            <a href="docs/disclaimer.html">Отказ от ответственности</a>
+            <a href="docs/methods.html">Методика</a>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>
