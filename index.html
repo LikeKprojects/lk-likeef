@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LikeEF — локальный ИИ-помощник для текста | LK</title>
 <meta name="description" content="LikeEF — ИИ-помощник для текста: краткое содержание, ключевые слова, тональность, ответы на вопросы по документу. Работает в браузере, без отправки данных.">
-<meta name="theme-color" content="#0a0912">
+<meta name="theme-color" content="#7c5cff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -202,5 +204,12 @@
 
 <script src="assets/kb.js?v=1"></script>
   <script src="assets/app.js?v=6"></script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  });
+}
+</script>
 </body>
 </html>

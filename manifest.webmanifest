@@ -1,0 +1,27 @@
+{
+  "name": "LikeEF — помощник по тексту",
+  "short_name": "LikeEF",
+  "description": "Пересказ, ключевые слова, тональность и чат с языковой моделью. Инструменты без модели работают офлайн.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0a0912",
+  "theme_color": "#7c5cff",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
