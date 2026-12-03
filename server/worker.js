@@ -278,7 +278,10 @@ const WIKI_STOP = new Set([
   "что", "такое", "это", "как", "скажи", "слово", "ответь", "пожалуйста", "мне", "для",
   "про", "чем", "кто", "где", "когда", "почему", "зачем", "какой", "какая", "какие",
   "можно", "нужно", "дай", "объясни", "кратко", "одним", "двумя", "предложениями",
-  "перескажи", "текст", "текста", "расскажи", "будет", "если", "есть", "быть"
+  "перескажи", "текст", "текста", "расскажи", "будет", "если", "есть", "быть",
+  "сколько", "число", "числом", "ответ", "умножить", "прибавь", "плюс", "минус",
+  "разделить", "стоит", "нужен", "нужна", "можешь", "помоги", "помочь",
+  "предложением", "предложение", "словом", "фразой", "кратко"
 ]);
 
 function wikiKeywords(query) {
@@ -288,10 +291,12 @@ function wikiKeywords(query) {
 
 function wikiRelevant(words, hit) {
   if (!words.length) return false;
-  const haystack = ((hit.title || "") + " " + (hit.snippet || "")).toLowerCase();
-  const longest = words.reduce(function (a, b) { return b.length > a.length ? b : a; }, "");
-  const stem = longest.length > 6 ? longest.slice(0, longest.length - 2) : longest;
-  return haystack.indexOf(stem) !== -1;
+  const title = String(hit.title || "").toLowerCase();
+
+  return words.some(function (w) {
+    const stem = w.length > 6 ? w.slice(0, w.length - 2) : w;
+    return title.indexOf(stem) !== -1;
+  });
 }
 
 async function wikiLookup(query) {
@@ -395,7 +400,7 @@ async function handleChat(request, env, cors) {
         : await provider.run(messages);
       return json(
         {
-          answer: result.text,
+          answer: String(result.text),
           provider: result.provider,
           source: wiki ? { title: wiki.title, url: wiki.url } : null
         },

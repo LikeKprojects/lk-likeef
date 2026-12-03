@@ -967,6 +967,8 @@
       var lb = addBubble("bot", local, { label: "справка LikeEF" });
       lb.classList.add("msg--local");
       chatHistory.push({ role: "assistant", content: local });
+      chatStatus.textContent = "Ответ из справки — без модели и без сети.";
+      chatStatus.className = "status-line status-line--ok";
       return;
     }
 
