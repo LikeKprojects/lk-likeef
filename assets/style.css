@@ -296,11 +296,48 @@ a:hover { text-decoration: underline; }
 .doc th, .doc td { text-align: left; padding: 9px 11px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .doc th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.7px; }
 
+/* ---------- чат ---------- */
+
+.chat { display: grid; gap: 10px; max-height: 420px; overflow-y: auto; margin-bottom: 12px; padding-right: 4px; }
+.chat:empty { display: none; }
+
+.msg {
+  max-width: 88%;
+  padding: 10px 13px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.62;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.msg--user { justify-self: end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.msg--bot { justify-self: start; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg--local { border-style: dashed; }
+.msg__meta { display: block; margin-top: 7px; font-size: 11px; opacity: 0.65; }
+.msg__meta a { color: inherit; text-decoration: underline; }
+.msg--typing { opacity: 0.7; }
+
+.chat__row { display: flex; gap: 8px; align-items: stretch; }
+.chat__row .input { flex: 1; }
+.chat__row .btn { white-space: nowrap; }
+.chat__tools { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.chat__settings { margin-top: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.chat__settings summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+
 /* ---------- адаптив ---------- */
 
 @media (max-width: 900px) {
   .workspace { grid-template-columns: 1fr; }
   .row-2 { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .input, .textarea { font-size: 16px; }
+  .tool { flex: 1 1 100%; justify-content: flex-start; text-align: left; }
+  .panel__head { flex-wrap: wrap; gap: 6px; }
+  .chat { max-height: 50vh; }
+  .chat__tools .btn { padding: 11px 10px; font-size: 13px; }
 }
 
 @media (max-width: 640px) {
@@ -311,4 +348,10 @@ a:hover { text-decoration: underline; }
   .auth-card { padding: 22px; }
   .panel { padding: 15px; }
   .actions .btn { flex: 1; }
+
+  .chat { max-height: 55vh; }
+  .msg { max-width: 94%; font-size: 13.6px; }
+  .chat__row { flex-direction: column; }
+  .chat__row .btn { width: 100%; padding: 12px; }
+  .chat__tools .btn { flex: 1; }
 }

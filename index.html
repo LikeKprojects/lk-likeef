@@ -129,16 +129,31 @@
           </div>
 
           <div id="chat-box" hidden>
-            <div class="field">
-              <label class="label" for="api-url">Адрес сервера LikeEF</label>
-              <input class="input" id="api-url" placeholder="https://likeef-api.likeef.workers.dev" spellcheck="false" autocomplete="off" value="https://likeef-api.likeef.workers.dev">
+            <div class="chat" id="chat-log" aria-live="polite"></div>
+
+            <div class="chat__row">
+              <input class="input" id="chat-input" placeholder="Спросите что-нибудь…" autocomplete="off">
+              <button class="btn btn--primary" id="chat-send" type="button">Отправить</button>
             </div>
-            <p class="hint">
-              Запрос идёт на ваш сервер: он сам решает, к какому провайдеру обратиться, и держит ключ у себя.
-              Браузер ключа не видит. Если сервер не настроен, чат не заработает — это нормально.
-            </p>
+
             <p class="status-line" id="chat-status"></p>
-            <button class="btn btn--ghost" id="wiki-btn" type="button">Найти в Википедии</button>
+
+            <div class="chat__tools">
+              <button class="btn btn--ghost" id="wiki-btn" type="button">В Википедии</button>
+              <button class="btn btn--ghost" id="chat-reset" type="button">Новый диалог</button>
+            </div>
+
+            <details class="chat__settings">
+              <summary>Настройки сервера</summary>
+              <div class="field" style="margin-top:10px">
+                <label class="label" for="api-url">Адрес сервера LikeEF</label>
+                <input class="input" id="api-url" placeholder="https://likeef-api.likeef.workers.dev" spellcheck="false" autocomplete="off" value="https://likeef-api.likeef.workers.dev">
+              </div>
+              <p class="hint">
+                Ключ модели хранится на сервере, браузер его не видит. Если сервер недоступен,
+                чат отвечает локальной справкой и считает инструментами без модели.
+              </p>
+            </details>
           </div>
 
           <div id="model-box" hidden>
@@ -185,6 +200,7 @@
   </main>
 </div>
 
-<script src="assets/app.js?v=3"></script>
+<script src="assets/kb.js?v=1"></script>
+  <script src="assets/app.js?v=4"></script>
 </body>
 </html>

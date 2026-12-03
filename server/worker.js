@@ -29,6 +29,7 @@ function corsHeaders(request, env) {
     "Access-Control-Allow-Origin": allow || allowed[0] || "",
     "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Expose-Headers": "X-RateLimit-Left, X-Source-Title, X-Source-Url",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin"
   };
@@ -273,12 +274,35 @@ async function askGemini(env, messages) {
 const WIKI_API = "https://ru.wikipedia.org/w/api.php";
 const WIKI_UA = "LikeEF/1.0 (+https://likekprojects.github.io/lk-likeef/)";
 
+const WIKI_STOP = new Set([
+  "что", "такое", "это", "как", "скажи", "слово", "ответь", "пожалуйста", "мне", "для",
+  "про", "чем", "кто", "где", "когда", "почему", "зачем", "какой", "какая", "какие",
+  "можно", "нужно", "дай", "объясни", "кратко", "одним", "двумя", "предложениями",
+  "перескажи", "текст", "текста", "расскажи", "будет", "если", "есть", "быть"
+]);
+
+function wikiKeywords(query) {
+  return (String(query).toLowerCase().match(/[a-zа-яё0-9]{4,}/gi) || [])
+    .filter(function (w) { return !WIKI_STOP.has(w); });
+}
+
+function wikiRelevant(words, hit) {
+  if (!words.length) return false;
+  const haystack = ((hit.title || "") + " " + (hit.snippet || "")).toLowerCase();
+  const longest = words.reduce(function (a, b) { return b.length > a.length ? b : a; }, "");
+  const stem = longest.length > 6 ? longest.slice(0, longest.length - 2) : longest;
+  return haystack.indexOf(stem) !== -1;
+}
+
 async function wikiLookup(query) {
   const q = String(query || "").slice(0, 200).trim();
   if (q.length < 3) return null;
 
+  const words = wikiKeywords(q);
+  const searchQuery = words.length ? words.join(" ") : q;
+
   const searchUrl =
-    WIKI_API + "?action=query&list=search&format=json&origin=*&srlimit=1&srsearch=" + encodeURIComponent(q);
+    WIKI_API + "?action=query&list=search&format=json&origin=*&srlimit=3&srsearch=" + encodeURIComponent(searchQuery);
 
   const sres = await fetch(searchUrl, {
     headers: { "User-Agent": WIKI_UA },
@@ -287,7 +311,8 @@ async function wikiLookup(query) {
   if (!sres.ok) return null;
 
   const sdata = await sres.json();
-  const hit = sdata && sdata.query && sdata.query.search && sdata.query.search[0];
+  const hits = (sdata && sdata.query && sdata.query.search) || [];
+  const hit = hits.filter(function (h) { return wikiRelevant(words, h); })[0];
   if (!hit) return null;
 
   const extractUrl =
@@ -389,6 +414,104 @@ async function handleChat(request, env, cors) {
   );
 }
 
+function sseToTextStream(stream) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = "";
+
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        let out = "";
+        let idx;
+
+        while ((idx = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (!line.startsWith("data:")) continue;
+
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(payload);
+            if (typeof parsed.response === "string") out += parsed.response;
+          } catch (e) {
+            // неполная строка: дождёмся следующего куска
+          }
+        }
+
+        if (out) controller.enqueue(encoder.encode(out));
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    cancel() {
+      return reader.cancel();
+    }
+  });
+}
+
+async function handleChatStream(request, env, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (e) {
+    return json({ error: "Некорректный JSON" }, 400, cors);
+  }
+
+  if (!env.AI) {
+    return json({ error: "Потоковый ответ недоступен" }, 503, cors);
+  }
+
+  const messages = buildMessages(body || {});
+
+  let wiki = null;
+  try {
+    wiki = await wikiLookup((body && body.prompt) || (body && body.context) || "");
+  } catch (e) {
+    wiki = null;
+  }
+  if (wiki && messages.length) {
+    const last = messages[messages.length - 1];
+    last.content +=
+      "\n\nСправка из Википедии («" + wiki.title + "»):\n" + wiki.extract +
+      "\n\nОпирайся на справку, если она отвечает на вопрос. Если не отвечает — скажи прямо и не выдумывай.";
+  }
+
+  const model = env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+  let stream;
+  try {
+    stream = await env.AI.run(model, { messages, max_tokens: 800, stream: true });
+  } catch (e) {
+    return json({ error: "Модель недоступна", detail: String((e && e.message) || e) }, 502, cors);
+  }
+
+  if (!stream || typeof stream.getReader !== "function") {
+    return json({ error: "Поток недоступен" }, 502, cors);
+  }
+
+  const headers = Object.assign({}, cors, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  if (wiki) {
+    headers["X-Source-Title"] = encodeURIComponent(wiki.title);
+    headers["X-Source-Url"] = wiki.url;
+  }
+
+  return new Response(sseToTextStream(stream), { status: 200, headers });
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
@@ -415,6 +538,16 @@ export default {
         200,
         cors
       );
+    }
+
+    if (url.pathname === "/api/chat/stream" || url.pathname === "/api/chat-stream") {
+      if (request.method !== "POST") return json({ error: "Метод не поддерживается" }, 405, cors);
+      const streamIp = request.headers.get("CF-Connecting-IP") || "unknown";
+      const streamLimit = await rateLimit(env, streamIp);
+      if (!streamLimit.ok) {
+        return json({ error: "Слишком много запросов. Попробуйте позже.", limit: streamLimit.limit }, 429, cors);
+      }
+      return handleChatStream(request, env, cors);
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {

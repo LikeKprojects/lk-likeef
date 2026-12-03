@@ -260,9 +260,10 @@
     Array.prototype.forEach.call(document.querySelectorAll(".tool"), function (t) {
       t.classList.toggle("is-active", t.getAttribute("data-tool") === name);
     });
-    qaBox.hidden = !(name === "qa" || name === "model" || name === "chat");
+    qaBox.hidden = !(name === "qa" || name === "model");
     modelBox.hidden = name !== "model";
     chatBox.hidden = name !== "chat";
+    if (runBtn) runBtn.hidden = name === "chat";
     resultTitle.textContent = TOOL_TITLES[name];
     toolHint.textContent = TOOL_HINTS[name];
 
@@ -272,10 +273,9 @@
       runBtn.textContent = "Спросить модель";
       loadModelSettings();
     } else if (name === "chat") {
-      $("question-label").textContent = "Сообщение";
-      $("question").placeholder = "Например: объясни этот текст простыми словами";
-      runBtn.textContent = "Отправить";
       loadChatSettings();
+      renderChatIntro();
+      if (chatInputEl) chatInputEl.focus();
     } else {
       $("question-label").textContent = "Ваш вопрос";
       $("question").placeholder = "О чём говорится в третьем абзаце?";
@@ -794,10 +794,237 @@
     });
   }
 
+  /* ---------- чат: лента, история, потоковый ответ ---------- */
+
+  var chatLog = $("chat-log");
+  var chatInputEl = $("chat-input");
+  var chatSendBtn = $("chat-send");
+  var chatResetBtn = $("chat-reset");
+  var chatHistory = [];
+  var chatBusy = false;
+
+  function chatScroll() {
+    if (chatLog) chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function addBubble(role, text, meta) {
+    var b = el("div", "msg msg--" + (role === "user" ? "user" : "bot"), text || "");
+    if (meta) {
+      var m = el("span", "msg__meta");
+      if (meta.url) {
+        var a = el("a", null, meta.label || "источник");
+        a.href = meta.url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        m.appendChild(a);
+      } else {
+        m.textContent = meta.label || "";
+      }
+      b.appendChild(m);
+    }
+    chatLog.appendChild(b);
+    chatScroll();
+    return b;
+  }
+
+  function renderChatIntro() {
+    if (!chatLog || chatLog.children.length) return;
+    addBubble("bot", "Привет. Я LikeEF. Спросите что угодно или вставьте текст слева — разберу его.\n\nЧерез сервер отвечает языковая модель. Если сервера нет, работают локальная справка и инструменты без модели.");
+  }
+
+  function clearChat() {
+    chatHistory = [];
+    if (chatLog) chatLog.innerHTML = "";
+    chatStatus.textContent = "";
+    chatStatus.className = "status-line";
+    renderChatIntro();
+  }
+
+  function setChatBusy(on) {
+    chatBusy = on;
+    if (chatSendBtn) chatSendBtn.disabled = on;
+    if (chatResetBtn) chatResetBtn.disabled = on;
+    if (chatSendBtn) chatSendBtn.textContent = on ? "Отвечаю…" : "Отправить";
+  }
+
+  function kbReply(text) {
+    var kb = window.LIKEVIR_EF_KB;
+    if (!kb || !kb.length) return null;
+
+    var words = tokenize(text).filter(function (w) { return w.length > 2; });
+    if (!words.length) return null;
+
+    var stems = words.map(function (w) {
+      return w.length > 5 ? w.slice(0, w.length - 2) : w;
+    });
+
+    var best = null, bestScore = 0;
+    kb.forEach(function (item) {
+      var hay = (item.q + " " + (item.k || "")).toLowerCase();
+      var score = 0;
+      stems.forEach(function (s) {
+        if (hay.indexOf(s) !== -1) score++;
+      });
+      if (score > bestScore) { bestScore = score; best = item; }
+    });
+
+    if (!best) return null;
+    if (bestScore >= 2) return best.a;
+    if (bestScore >= 1 && words.length <= 3) return best.a;
+    return null;
+  }
+
+  function postChat(base, payload) {
+    return fetch(base + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      return res.json().then(function (data) {
+        return { ok: res.ok, status: res.status, data: data, left: res.headers.get("X-RateLimit-Left") };
+      });
+    });
+  }
+
+  function streamChat(base, payload, onDelta) {
+    return fetch(base + "/api/chat-stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      if (!res.ok || !res.body) throw new Error("нет потока: " + res.status);
+
+      var sourceTitle = res.headers.get("X-Source-Title");
+      var sourceUrl = res.headers.get("X-Source-Url");
+      var source = sourceTitle && sourceUrl
+        ? { title: decodeURIComponent(sourceTitle), url: sourceUrl }
+        : null;
+
+      var reader = res.body.getReader();
+      var decoder = new TextDecoder();
+      var full = "";
+
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) return { text: full, source: source };
+          var chunk = decoder.decode(r.value, { stream: true });
+          if (chunk) {
+            full += chunk;
+            onDelta(chunk, full);
+          }
+          return pump();
+        });
+      }
+
+      return pump();
+    });
+  }
+
+  function finishChat(text, provider, source) {
+    chatHistory.push({ role: "assistant", content: text });
+    var last = chatLog.lastElementChild;
+    if (last && source && source.url && !last.querySelector(".msg__meta")) {
+      var m = el("span", "msg__meta");
+      var a = el("a", null, source.title || "источник");
+      a.href = source.url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      m.appendChild(a);
+      last.appendChild(m);
+    }
+    chatStatus.textContent = "Ответ получен · " + (provider || "модель");
+    chatStatus.className = "status-line status-line--ok";
+    chatScroll();
+  }
+
+  function sendChat(text) {
+    if (chatBusy) return;
+
+    var base = ($("api-url").value || "").trim().replace(/\/+$/, "");
+    var msg = (text || "").trim();
+    var context = sourceEl.value.trim();
+
+    if (!base) {
+      chatStatus.textContent = "Укажите адрес сервера LikeEF в настройках под полем ввода.";
+      chatStatus.className = "status-line status-line--err";
+      return;
+    }
+    if (!msg && !context) {
+      chatStatus.textContent = "Введите сообщение или вставьте текст слева.";
+      chatStatus.className = "status-line status-line--err";
+      return;
+    }
+
+    saveChatUrl(base);
+
+    var prompt = msg || "Перескажи текст и выдели главное.";
+    addBubble("user", prompt);
+    chatHistory.push({ role: "user", content: prompt });
+    if (chatInputEl) chatInputEl.value = "";
+
+    var local = kbReply(prompt);
+    if (local) {
+      var lb = addBubble("bot", local, { label: "справка LikeEF" });
+      lb.classList.add("msg--local");
+      chatHistory.push({ role: "assistant", content: local });
+      return;
+    }
+
+    var bubble = el("div", "msg msg--bot msg--typing", "Думаю…");
+    chatLog.appendChild(bubble);
+    chatScroll();
+
+    var payload = {
+      prompt: prompt,
+      context: context,
+      history: chatHistory.slice(-9, -1)
+    };
+
+    setChatBusy(true);
+    chatStatus.textContent = "Думаю…";
+    chatStatus.className = "status-line";
+
+    streamChat(base, payload, function (chunk, full) {
+      bubble.classList.remove("msg--typing");
+      bubble.textContent = full;
+      chatScroll();
+    }).then(function (res) {
+      var text = res && res.text ? res.text : "";
+      if (!text.trim()) throw new Error("пустой поток");
+      finishChat(text, "модель", res.source);
+    }).catch(function () {
+      return postChat(base, payload).then(function (r) {
+        if (!r.ok) {
+          var m = r.data && r.data.error ? r.data.error : "Ошибка " + r.status;
+          if (r.status === 429) m = "Слишком много запросов. Подождите немного.";
+          throw new Error(m);
+        }
+        bubble.classList.remove("msg--typing");
+        bubble.textContent = r.data.answer;
+        finishChat(r.data.answer, r.data.provider, r.data.source);
+      });
+    }).catch(function (err) {
+      if (bubble.parentNode) bubble.parentNode.removeChild(bubble);
+      var reason = err instanceof TypeError
+        ? "Сервер недоступен: проверьте адрес в настройках."
+        : err.message;
+
+      var fallback = localAnswer(prompt, context);
+      var fb = addBubble("bot", fallback, { label: "локальный режим" });
+      fb.classList.add("msg--local");
+      chatHistory.push({ role: "assistant", content: fallback });
+
+      chatStatus.textContent = reason;
+      chatStatus.className = "status-line status-line--err";
+    }).then(function () {
+      setChatBusy(false);
+    });
+  }
+
   function runWiki() {
-    var q = ($("question").value || "").trim();
+    var q = (chatInputEl && chatInputEl.value || "").trim();
     if (!q) {
-      chatStatus.textContent = "Введите тему в поле вопроса — например, «фотосинтез».";
+      chatStatus.textContent = "Введите тему в поле сообщения — например, «фотосинтез».";
       chatStatus.className = "status-line status-line--err";
       return;
     }
@@ -807,24 +1034,16 @@
     chatStatus.className = "status-line";
     if (btn) btn.disabled = true;
 
+    addBubble("user", "Википедия: " + q);
+
     wikiLookup(q).then(function (res) {
       chatStatus.textContent = "Найдено: " + res.title;
       chatStatus.className = "status-line status-line--ok";
 
-      var body = res.extract.length > 1500 ? res.extract.slice(0, 1500) + "…" : res.extract;
-      var nodes = [
-        el("p", "result-title", res.title),
-        el("p", "result-text", body)
-      ];
-
-      var link = el("a", "hint", "Открыть статью в Википедии");
-      link.href = res.url;
-      link.target = "_blank";
-      link.rel = "noopener";
-      nodes.push(link);
-      nodes.push(el("p", "hint", "Текст Википедии — CC BY-SA 4.0. Это выдержка из статьи, а не ответ языковой модели."));
-
-      showResult(nodes, "википедия");
+      var body = res.extract.length > 1200 ? res.extract.slice(0, 1200) + "…" : res.extract;
+      addBubble("bot", body, { label: "Википедия · " + res.title, url: res.url });
+      chatHistory.push({ role: "assistant", content: res.extract.slice(0, 1200) });
+      if (chatInputEl) chatInputEl.value = "";
     }).catch(function (err) {
       chatStatus.textContent = err.message;
       chatStatus.className = "status-line status-line--err";
@@ -833,69 +1052,26 @@
     });
   }
 
-  function runChat() {
-    var base = ($("api-url").value || "").trim().replace(/\/+$/, "");
-    if (!base) {
-      chatStatus.textContent = "Укажите адрес сервера LikeEF — без него чат не работает.";
-      chatStatus.className = "status-line status-line--err";
-      return;
-    }
-    saveChatUrl(base);
-
-    var prompt = ($("question").value || "").trim();
-    var context = sourceEl.value.trim();
-    if (!prompt && !context) {
-      chatStatus.textContent = "Введите сообщение или вставьте текст.";
-      chatStatus.className = "status-line status-line--err";
-      return;
-    }
-
-    chatStatus.textContent = "Отправляю запрос…";
-    chatStatus.className = "status-line";
-    runBtn.disabled = true;
-
-    fetch(base + "/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt, context: context })
-    }).then(function (res) {
-      return res.json().then(function (data) {
-        return { ok: res.ok, status: res.status, data: data, left: res.headers.get("X-RateLimit-Left") };
-      });
-    }).then(function (r) {
-      if (!r.ok) {
-        var msg = r.data && r.data.error ? r.data.error : "Ошибка " + r.status;
-        if (r.status === 429) msg = "Лимит запросов исчерпан. Попробуйте позже.";
-        if (r.status === 502) msg = "Бесплатные лимиты провайдеров на сегодня исчерпаны. Они обновляются в 03:00 по Москве — после этого чат заработает сам.";
-        throw new Error(msg);
-      }
-      chatStatus.textContent = "Ответ получен · " + (r.data.provider || "модель") +
-        (r.left ? " · осталось запросов: " + r.left : "");
-      chatStatus.className = "status-line status-line--ok";
-
-      var chatNodes = [el("p", "result-text", r.data.answer)];
-      if (r.data && r.data.source && r.data.source.url) {
-        var src = el("a", "hint", "Источник: " + r.data.source.title);
-        src.href = r.data.source.url;
-        src.target = "_blank";
-        src.rel = "noopener";
-        chatNodes.push(src);
-      }
-      showResult(chatNodes, r.data.provider || "модель");
-    }).catch(function (err) {
-      var msg = err instanceof TypeError
-        ? "Сервер недоступен: проверьте адрес, CORS и что воркер развёрнут."
-        : err.message;
-      chatStatus.textContent = "Онлайн-модель недоступна — отвечаю локально.";
-      chatStatus.className = "status-line status-line--err";
-      showResult([
-        el("p", "result-text", localAnswer(prompt, context)),
-        el("p", "hint", msg)
-      ], "локально");
-    }).then(function () {
-      runBtn.disabled = false;
+  if (chatSendBtn) {
+    chatSendBtn.addEventListener("click", function () {
+      sendChat(chatInputEl ? chatInputEl.value : "");
     });
   }
+
+  if (chatInputEl) {
+    chatInputEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChat(chatInputEl.value);
+      }
+    });
+  }
+
+  if (chatResetBtn) {
+    chatResetBtn.addEventListener("click", clearChat);
+  }
+
+  renderChatIntro();
 
   var wikiBtn = $("wiki-btn");
   if (wikiBtn) {
@@ -909,7 +1085,7 @@
       else if (currentTool === "sentiment") runSentiment();
       else if (currentTool === "qa") runQa();
       else if (currentTool === "format") runFormat();
-      else if (currentTool === "chat") runChat();
+      else if (currentTool === "chat") sendChat(chatInputEl ? chatInputEl.value : "");
       else if (currentTool === "model") runModel();
     });
   }
