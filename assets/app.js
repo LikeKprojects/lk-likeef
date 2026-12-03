@@ -847,30 +847,48 @@
     if (chatSendBtn) chatSendBtn.textContent = on ? "Отвечаю…" : "Отправить";
   }
 
+  function greetingReply(text) {
+    var t = (text || "").trim().toLowerCase();
+    if (t.length > 40) return null;
+    if (!/^(привет|здравствуйте?|здарова|хай|ку|добрый (день|вечер)|доброе утро)(\s|[!,.?]|$)/.test(t)) return null;
+    return "Привет. Я LikeEF — помощник по тексту. Могу разобрать текст из левого поля или ответить на вопрос. Спросите, например, «что ты умеешь».";
+  }
+
+  var KB_STOP = {
+    "что": 1, "как": 1, "кто": 1, "куда": 1, "где": 1, "когда": 1, "почему": 1, "зачем": 1,
+    "сколько": 1, "такое": 1, "такой": 1, "такая": 1, "ли": 1, "ты": 1, "вы": 1, "мне": 1,
+    "мои": 1, "твой": 1, "ваш": 1, "про": 1, "для": 1, "это": 1, "можно": 1, "нужно": 1
+  };
+
   function kbReply(text) {
     var kb = window.LIKEVIR_EF_KB;
     if (!kb || !kb.length) return null;
 
-    var words = tokenize(text).filter(function (w) { return w.length > 2; });
+    var norm = (text || "").trim().toLowerCase().replace(/[?!.,;:]+$/g, "");
+    var exact = kb.filter(function (item) { return item.q === norm; })[0];
+    if (exact) return exact.a;
+
+    var words = tokenize(text).filter(function (w) { return w.length >= 3 && !KB_STOP[w]; });
     if (!words.length) return null;
 
     var stems = words.map(function (w) {
-      return w.length > 5 ? w.slice(0, w.length - 2) : w;
+      return w.length > 6 ? w.slice(0, w.length - 2) : w;
     });
 
-    var best = null, bestScore = 0;
+    var best = null, bestScore = 0, bestStrong = false;
     kb.forEach(function (item) {
       var hay = (item.q + " " + (item.k || "")).toLowerCase();
-      var score = 0;
+      var score = 0, strong = false;
       stems.forEach(function (s) {
-        if (hay.indexOf(s) !== -1) score++;
+        if (hay.indexOf(s) !== -1) {
+          score++;
+          if (s.length >= 5) strong = true;
+        }
       });
-      if (score > bestScore) { bestScore = score; best = item; }
+      if (score > bestScore) { bestScore = score; best = item; bestStrong = strong; }
     });
 
-    if (!best) return null;
-    if (bestScore >= 2) return best.a;
-    if (bestScore >= 1 && words.length <= 3) return best.a;
+    if (best && (bestScore >= 2 || (bestScore >= 1 && bestStrong))) return best.a;
     return null;
   }
 
@@ -962,7 +980,7 @@
     chatHistory.push({ role: "user", content: prompt });
     if (chatInputEl) chatInputEl.value = "";
 
-    var local = kbReply(prompt);
+    var local = greetingReply(prompt) || kbReply(prompt);
     if (local) {
       var lb = addBubble("bot", local, { label: "справка LikeEF" });
       lb.classList.add("msg--local");
