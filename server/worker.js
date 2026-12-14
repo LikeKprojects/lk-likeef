@@ -99,9 +99,51 @@ const MODE_PROMPTS = {
     "\n\nОтвечай максимально кратко: одна-две фразы, без списков."
 };
 
+const LANG_PROMPTS = {
+  csharp:
+    "\n\nЯзык: C# (.NET 10). Для оконной программы — WinForms, для консольной — Console без WinForms. Один файл .cs.",
+  python:
+    "\n\nЯзык: Python 3, только стандартная библиотека. Для интерфейса — tkinter. Один файл .py, первая строка — комментарий с именем файла.",
+  java:
+    "\n\nЯзык: Java. Один файл .java с одним public class и public static void main; для интерфейса — Swing (javax.swing), без внешних библиотек. Имя public class совпадает с именем файла.",
+  html:
+    "\n\nЯзык: HTML + CSS + JavaScript в одном файле .html, без внешних библиотек и CDN.",
+  cpp:
+    "\n\nЯзык: C++17, только стандартная библиотека, один файл .cpp с функцией main."
+};
+
+const EXE_PROMPTS = {
+  python:
+    "\n\nЗадача: программа для Windows, которую соберут в EXE через PyInstaller. Верни ОДИН файл .py: " +
+    "GUI на tkinter (без консольного ввода), только стандартная библиотека, без внешних файлов и сети; " +
+    "точка входа `if __name__ == \"__main__\":`, размер окна задавай явно. Первая строка — `# app.py`. " +
+    "После блока — одна короткая строка.",
+  java:
+    "\n\nЗадача: программа для Windows, которую соберут в исполняемый .jar. Верни ОДИН файл .java: " +
+    "один public class с public static void main, интерфейс на Swing (JFrame), только JDK, без внешних библиотек; " +
+    "имя public class совпадает с именем файла. Первая строка — `// App.java`. После блока — одна короткая строка.",
+  html:
+    "\n\nСборка в EXE для HTML недоступна: верни один .html файл, как обычно.",
+  cpp:
+    "\n\nСборка в EXE для C++ на этой машине недоступна: верни один .cpp файл с main."
+};
+
 function buildMessages(body) {
   const mode = String(body.mode || "chat");
-  const messages = [{ role: "system", content: BASE_PROMPT + (MODE_PROMPTS[mode] || "") }];
+  const lang = String(body.lang || "auto").toLowerCase();
+  let extra = MODE_PROMPTS[mode] || "";
+
+  if (mode === "exe") {
+    if (lang === "python") extra = EXE_PROMPTS.python;
+    else if (lang === "java") extra = EXE_PROMPTS.java;
+    else if (lang === "html") extra = MODE_PROMPTS.site + EXE_PROMPTS.html;
+    else if (lang === "cpp") extra = EXE_PROMPTS.cpp;
+    else extra = MODE_PROMPTS.exe;
+  } else if (LANG_PROMPTS[lang]) {
+    extra += LANG_PROMPTS[lang];
+  }
+
+  const messages = [{ role: "system", content: BASE_PROMPT + extra }];
 
   const history = Array.isArray(body.history) ? body.history.slice(-12) : [];
   history.forEach((m) => {

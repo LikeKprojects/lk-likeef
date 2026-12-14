@@ -693,3 +693,31 @@ a { color: #b7a6ff; }
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ---------- выбор языка и сборка ---------- */
+
+.composer-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(800px, 100%);
+  margin: 0 auto 8px;
+}
+
+.composer-top .modes {
+  flex: 1;
+  margin: 0;
+}
+
+.lang {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  outline: 0;
+}

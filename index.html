@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=3">
+<link rel="stylesheet" href="assets/style.css?v=4">
 </head>
 <body>
 
@@ -65,13 +65,23 @@
     </div>
 
     <div class="composer-wrap">
-      <div class="modes" id="modes">
-        <button class="mode is-active" data-mode="chat" type="button">Авто</button>
-        <button class="mode" data-mode="image" type="button">Картинка</button>
-        <button class="mode" data-mode="game" type="button">Игра</button>
-        <button class="mode" data-mode="file" type="button">Файл</button>
-        <button class="mode" data-mode="exe" type="button">EXE</button>
-        <button class="mode" data-mode="video" type="button">Видео</button>
+      <div class="composer-top">
+        <div class="modes" id="modes">
+          <button class="mode is-active" data-mode="chat" type="button">Авто</button>
+          <button class="mode" data-mode="image" type="button">Картинка</button>
+          <button class="mode" data-mode="game" type="button">Игра</button>
+          <button class="mode" data-mode="file" type="button">Файл</button>
+          <button class="mode" data-mode="exe" type="button">EXE</button>
+          <button class="mode" data-mode="video" type="button">Видео</button>
+        </div>
+        <select class="lang" id="lang" aria-label="Язык кода">
+          <option value="auto">Язык: авто</option>
+          <option value="csharp">C#</option>
+          <option value="python">Python</option>
+          <option value="java">Java</option>
+          <option value="html">HTML/JS</option>
+          <option value="cpp">C++</option>
+        </select>
       </div>
       <form class="composer" id="composer">
         <textarea id="input" rows="1" placeholder="Напишите запрос…" autocomplete="off"></textarea>
@@ -127,7 +137,11 @@
 
     <div class="dialog__sep"></div>
 
-    <button class="btn btn--ghost btn--block" id="clear-all" type="button">Удалить все чаты</button>
+    <div class="dialog__row">
+      <button class="btn btn--ghost" id="export-chat" type="button">Скачать чат (.md)</button>
+      <button class="btn btn--ghost" id="clear-all" type="button">Удалить все чаты</button>
+    </div>
+    <p class="hint" id="builder-info"></p>
 
     <p class="hint">
       LikeEF работает на внешней модели через сервер LK. Ответы, картинки и видео могут быть неточными —
@@ -140,7 +154,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=3"></script>
+<script src="assets/app.js?v=4"></script>
 <script>
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -150,5 +164,6 @@ if ("serviceWorker" in navigator) {
 </script>
 </body>
 </html>
+
 
 

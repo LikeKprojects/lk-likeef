@@ -40,7 +40,8 @@
     artifactBody: $("#artifact-body"),
     artifactTitle: $("#artifact-title"),
     artifactTabs: $("#artifact-tabs"),
-    sidebar: $("#sidebar")
+    sidebar: $("#sidebar"),
+    lang: $("#lang")
   };
 
   /* ---------- хранилище ---------- */
@@ -48,9 +49,9 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT };
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto" };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto" };
     }
   }
 
@@ -429,7 +430,7 @@
     }
 
     if (b.state === "done") {
-      box.appendChild(el("div", "build__title", "EXE готов: " + (b.name || "программа")));
+      box.appendChild(el("div", "build__title", "Готово: " + (b.name || "программа")));
       if (b.size) box.appendChild(el("div", "build__meta", (b.size / 1024 / 1024).toFixed(1) + " МБ" + (b.note ? " · " + b.note : "")));
       if (b.url) {
         var dl = el("button", "btn btn--primary", "Скачать EXE");
@@ -446,6 +447,12 @@
       } else {
         box.appendChild(el("div", "build__meta", "Файл собран в прошлой сессии — соберите заново."));
       }
+      return box;
+    }
+
+    if (b.state === "unsupported") {
+      box.appendChild(el("div", "build__title", "EXE для этого языка не собирается"));
+      box.appendChild(el("div", "build__meta", "Сборка в EXE поддерживается для C#, Python и Java. Исходник можно скачать кнопкой под кодом."));
       return box;
     }
 
@@ -484,7 +491,7 @@
     var chat = getChat();
     if (!chat || !chat.messages[index]) return;
     var b = chat.messages[index].build || {};
-    if (b.code) buildExe(chat, index, b.code);
+    if (b.code) buildExe(chat, index, b.code, 0, b.lang);
   }
 
   function extractCode(text, langs) {
@@ -497,38 +504,81 @@
     return last;
   }
 
-  function guessProgramName(code) {
-    var first = String(code || "").split("\n")[0];
+  function buildLang() {
+    var l = settings.lang || "auto";
+    return l === "auto" ? "csharp" : l;
+  }
+
+  function codeLangs(lang) {
+    return {
+      csharp: ["csharp", "cs", "c#", "dotnet"],
+      python: ["python", "py"],
+      java: ["java"]
+    }[lang] || null;
+  }
+
+  function langLabel(lang) {
+    return { csharp: "C#", python: "Python", java: "Java", html: "HTML", cpp: "C++" }[lang] || lang;
+  }
+
+  function guessProgramName(code, lang) {
+    var text = String(code || "");
+    var first = text.split("\n")[0];
+    if (lang === "java") {
+      var jm = text.match(/public\s+(?:final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/) || text.match(/class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      if (jm) return jm[1];
+      return "App";
+    }
+    if (lang === "python") {
+      var pm = first.match(/([A-Za-z][A-Za-z0-9_]*)\.py/);
+      if (pm) return pm[1];
+      return "App";
+    }
     var m = first.match(/([A-Za-z][A-Za-z0-9_]*)\.cs/);
     if (m) return m[1];
-    var cls = String(code || "").match(/class\s+([A-Za-z][A-Za-z0-9_]*)/);
+    var cls = text.match(/class\s+([A-Za-z][A-Za-z0-9_]*)/);
     if (cls) return cls[1].slice(0, 30);
     return "LikeApp";
   }
 
-  async function requestFix(code, log) {
-    var prompt = "Сборка программы не удалась. Исправь код и верни полный компилируемый файл Program.cs на C# (WinForms, .NET 10) " +
-      "в одном блоке ```csharp. Только код, без пояснений.\n\nОшибки компилятора:\n" + String(log).slice(-1500) +
-      "\n\nТекущий код:\n```csharp\n" + code + "\n```";
+  async function requestFix(code, log, lang) {
+    var spec = {
+      csharp: "Исправь код и верни полный компилируемый файл Program.cs на C# (WinForms, .NET 10)",
+      python: "Исправь код и верни полный рабочий файл .py на Python 3 (tkinter, только стандартная библиотека)",
+      java: "Исправь код и верни полный файл .java (один public class с main, Swing, только JDK)"
+    }[lang] || "Исправь код и верни полный файл";
+    var fence = lang === "csharp" ? "csharp" : (lang === "python" ? "python" : "java");
+    var prompt = "Сборка программы не удалась. " + spec + " в одном блоке ```" + fence + ". Только код, без пояснений.\n\n" +
+      "Ошибки сборки:\n" + String(log).slice(-1500) +
+      "\n\nТекущий код:\n```" + fence + "\n" + code + "\n```";
     var res = await fetchRetry(api() + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt, history: [], mode: "exe" }),
+      body: JSON.stringify({ prompt: prompt, history: [], mode: "exe", lang: lang }),
       signal: controller ? controller.signal : undefined
     }, 2);
     if (!res.ok) return "";
     var data = await res.json();
-    return extractCode(data.answer || "", ["csharp", "cs", "c#", "dotnet"]) || "";
+    return extractCode(data.answer || "", codeLangs(lang) || []) || "";
   }
 
-  async function buildExe(chat, aiIndex, codeOverride, attempt) {
+  async function buildExe(chat, aiIndex, codeOverride, attempt, langOverride) {
     attempt = attempt || 0;
     var msg = chat.messages[aiIndex];
     if (!msg) return;
 
-    var code = codeOverride || extractCode(msg.content, ["csharp", "cs", "c#", "dotnet"]);
+    var lang = langOverride || buildLang();
+    var langs = codeLangs(lang);
+    if (!langs) {
+      msg.build = { state: "unsupported", lang: lang };
+      refresh(aiIndex);
+      saveChats();
+      return;
+    }
+
+    var code = codeOverride || extractCode(msg.content, langs);
     if (!code) {
-      msg.build = { state: "error", text: "В ответе нет блока C# — собирать нечего." };
+      msg.build = { state: "error", text: "В ответе нет блока кода на " + langLabel(lang) + " — собирать нечего." };
       refresh(aiIndex);
       return;
     }
@@ -541,39 +591,40 @@
       var health = await fetchBuilder("/health", {}, 2500);
       if (!health.ok) throw new Error("offline");
     } catch (e) {
-      msg.build = { state: "offline", code: code };
+      msg.build = { state: "offline", code: code, lang: lang };
       refresh(aiIndex);
       saveChats();
       return;
     }
 
-    msg.build = { state: "running", text: "Компилирую EXE (6–30 секунд)" };
+    msg.build = { state: "running", text: lang === "python" ? "Собираю EXE через PyInstaller (15–60 секунд)" : (lang === "java" ? "Компилирую Java (2–10 секунд)" : "Компилирую EXE (6–30 секунд)") };
     refresh(aiIndex);
 
     try {
-      var name = guessProgramName(code);
+      var name = guessProgramName(code, lang);
       var res = await fetchBuilder("/build", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lang: "csharp", name: name, code: code })
+        body: JSON.stringify({ lang: lang, name: name, code: code })
       }, 240000);
       var data = await res.json();
 
       if (!data.ok) {
         if (!attempt) {
-          msg.build = { state: "running", text: "Ошибка компиляции — исправляю код" };
+          msg.build = { state: "running", text: "Ошибка сборки — исправляю код" };
           refresh(aiIndex);
           var fixed = "";
-          try { fixed = await requestFix(code, data.log || data.error || ""); } catch (e) { fixed = ""; }
+          try { fixed = await requestFix(code, data.log || data.error || "", lang); } catch (e) { fixed = ""; }
           if (fixed && fixed !== code) {
-            return buildExe(chat, aiIndex, fixed, 1);
+            return buildExe(chat, aiIndex, fixed, 1, lang);
           }
         }
         msg.build = {
           state: "error",
           text: data.error || "Компилятор вернул ошибку",
           log: String(data.log || "").slice(-2500),
-          code: code
+          code: code,
+          lang: lang
         };
         refresh(aiIndex);
         saveChats();
@@ -587,10 +638,10 @@
         url: URL.createObjectURL(blob),
         name: data.name || name + ".exe",
         size: data.size || blob.size,
-        note: attempt ? "Код исправлен после ошибки компиляции" : ""
+        note: attempt ? "Код исправлен после ошибки сборки" : ""
       };
     } catch (e) {
-      msg.build = { state: "error", text: friendlyError(e), code: code };
+      msg.build = { state: "error", text: friendlyError(e), code: code, lang: lang };
     }
     refresh(aiIndex);
     saveChats();
@@ -651,7 +702,7 @@
       .map(function (m) { return { role: m.role, content: m.content }; });
   }
 
-  async function runChat(text, chatMode) {
+  async function runChat(text, chatMode, lang) {
     var chat = ensureChat();
     var history = historyOf(chat);
     pushMessage(chat, { role: "user", content: text });
@@ -688,7 +739,7 @@
       var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: text, history: history, mode: chatMode }),
+        body: JSON.stringify({ prompt: text, history: history, mode: chatMode, lang: lang || "auto" }),
         signal: controller.signal
       });
 
@@ -1065,7 +1116,7 @@
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
-    return runChat(text, m);
+    return runChat(text, m, settings.lang || "auto");
   }
 
   function startBusy() {
@@ -1263,6 +1314,12 @@
 
   /* ---------- события ---------- */
 
+  els.lang.value = settings.lang || "auto";
+  els.lang.addEventListener("change", function () {
+    settings.lang = els.lang.value;
+    saveSettings();
+  });
+
   els.input.addEventListener("input", autoGrow);
 
   els.input.addEventListener("keydown", function (e) {
@@ -1321,6 +1378,22 @@
     if (e.key === "Escape" && !els.artifact.hidden) closeArtifact();
   });
 
+  function exportChat() {
+    var chat = getChat();
+    if (!chat) return;
+    var lines = ["# " + (chat.title || "Чат") + "", ""];
+    chat.messages.forEach(function (m) {
+      lines.push(m.role === "user" ? "**Вы:**" : "**LikeEF:**");
+      lines.push(m.content || "");
+      if (m.image && m.image.prompt) lines.push("_Картинка: " + m.image.prompt + "_");
+      if (m.video && m.video.scenes) lines.push("_Видео: " + m.video.scenes.join("; ") + "_");
+      if (m.build && m.build.state === "done") lines.push("_Собран файл: " + m.build.name + "_");
+      lines.push("");
+    });
+    var name = String(chat.title || "chat").replace(/[^\w\- ]+/g, "").trim().slice(0, 30) || "chat";
+    download(new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" }), name + ".md");
+  }
+
   /* ---------- настройки ---------- */
 
   var dlg = $("#settings");
@@ -1330,6 +1403,13 @@
     $("#api-status").textContent = "";
     $("#builder-url").value = builderUrl();
     $("#builder-status").textContent = "";
+    $("#builder-info").textContent = "";
+    fetchBuilder("/health", {}, 2500).then(function (r) { return r.json(); }).then(function (d) {
+      $("#builder-info").textContent = "Builder " + (d.version || "") + ": .NET " + (d.dotnet || "—") +
+        " · Python " + (d.python || "—") + " · Java " + (d.java || "—");
+    }).catch(function () {
+      $("#builder-info").textContent = "LK Builder не запущен — сборка EXE будет недоступна.";
+    });
     dlg.showModal();
   });
 
@@ -1338,7 +1418,11 @@
     saveSettings();
     $("#builder-status").textContent = "Проверяю…";
     fetchBuilder("/health", {}, 3000).then(function (r) { return r.json(); }).then(function (d) {
-      $("#builder-status").textContent = "Builder на связи, .NET " + (d.dotnet || "?");
+      $("#builder-status").textContent = "Builder " + (d.version || "") + " на связи";
+      $("#builder-info").textContent = "Доступно: .NET " + (d.dotnet || "—") +
+        " · Python " + (d.python || "—") +
+        " · PyInstaller " + (d.pyinstaller || "—") +
+        " · Java " + (d.java || "—");
     }).catch(function () {
       $("#builder-status").textContent = "Builder не запущен";
     });
@@ -1354,6 +1438,8 @@
       $("#api-status").textContent = "Сервер не отвечает";
     });
   });
+
+  $("#export-chat").addEventListener("click", exportChat);
 
   $("#clear-all").addEventListener("click", function () {
     chats = [];
@@ -1377,6 +1463,9 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
+
 
 
 
