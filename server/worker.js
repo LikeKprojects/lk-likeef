@@ -66,12 +66,18 @@ const BASE_PROMPT =
   "Управление мышью/клавиатурой и касанием, адаптивная вёрстка, сразу играбельно.\n" +
   "• Документ (txt, md, csv, json) — готовое содержимое в блоке с именем файла.\n" +
   "Внутри файла не должно быть пояснений — только сам код или содержимое.\n" +
-  "Ты не можешь компилировать EXE в браузере. Если просят собрать программу в exe — дай полный исходник " +
-  "и одну команду сборки (dotnet publish для C#, pyinstaller для Python), скажи, что бинарник собирается на компьютере. " +
-  "Для простых вещей предлагай HTML-файл, который открывается в браузере без установки.\n" +
+  "Если просят собрать программу в EXE — верни один компилируемый файл Program.cs на C# (WinForms, .NET 10), " +
+  "приложение само отправит его локальному сборщику. Для простых страниц и игр по-прежнему давай HTML-файл.\n" +
   "Если задача непонятна — задай один короткий уточняющий вопрос.";
 
 const MODE_PROMPTS = {
+  exe:
+    "\n\nЗадача: программа для Windows, которую соберут в EXE. Верни ОДИН файл Program.cs на C# для .NET 10 WinForms. " +
+    "Требования: подключай каждый namespace через using (System, System.Drawing, System.Windows.Forms и др.); " +
+    "все классы в одном файле; обязателен [STAThread] static void Main() с Application.SetHighDpiMode(HighDpiMode.PerMonitorV2), " +
+    "Application.EnableVisualStyles(), Application.SetCompatibleTextRenderingDefault(false) и Application.Run(form); " +
+    "без NuGet, без внешних файлов, картинок, БД и сети; интерфейс создавай кодом, размер окна задавай явно. " +
+    "Первая строка блока — имя файла, например // Calculator.cs. После блока — одна короткая строка, что делает программа.",
   game:
     "\n\nЗадача: игра. Верни один HTML-файл в блоке ```html (первая строка `<!-- game.html -->`). " +
     "Требования: холст или DOM на весь экран и адаптивно; без внешних ресурсов; управление стрелками/WASD и касанием " +
@@ -419,7 +425,7 @@ async function handleChatStream(request, env, cors) {
 
   const messages = buildMessages(body || {});
   const chatMode = String((body && body.mode) || "chat");
-  const big = chatMode === "game" || chatMode === "site" || chatMode === "file";
+  const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe";
 
   // 1. Workers AI: основная модель, всегда доступна и отвечает потоком.
   if (env.AI) {
@@ -689,3 +695,4 @@ export default {
     return json({ error: "Не найдено" }, 404, cors);
   }
 };
+

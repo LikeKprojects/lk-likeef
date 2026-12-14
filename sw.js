@@ -1,14 +1,13 @@
-﻿// LikeEF — service worker. Оболочка приложения доступна офлайн,
-// но свежие файлы всегда берутся из сети (network-first), чтобы обновления применялись сразу.
+﻿// LikeEF — service worker. Свежие файлы всегда из сети, кэш — только запасной.
 
-const CACHE = "likeef-shell-v3";
+const CACHE = "likeef-shell-v4";
 
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/style.css?v=2",
-  "./assets/app.js?v=2",
+  "./assets/style.css?v=3",
+  "./assets/app.js?v=3",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
   "./docs/terms.html",
@@ -22,9 +21,7 @@ self.addEventListener("install", (event) => {
     caches.open(CACHE).then((cache) =>
       Promise.all(
         SHELL.map((url) =>
-          cache.add(url).catch(() => {
-            // один недоступный файл не должен ломать установку
-          })
+          cache.add(url).catch(() => {})
         )
       )
     ).then(() => self.skipWaiting())
@@ -41,7 +38,6 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);

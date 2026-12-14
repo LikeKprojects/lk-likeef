@@ -664,3 +664,32 @@ a { color: #b7a6ff; }
   .welcome p { font-size: 14px; }
   .sug { padding: 11px; }
 }
+
+/* ---------- сборка EXE ---------- */
+
+.build {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: #15112a;
+  max-width: 620px;
+}
+.build__title { font-weight: 600; color: #dcd3ff; }
+.build__meta { font-size: 13px; color: var(--muted); line-height: 1.45; }
+.build__log {
+  margin: 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #0d0a18;
+  border: 1px solid var(--line);
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  color: #c9c0e8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

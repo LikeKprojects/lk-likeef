@@ -2,6 +2,8 @@
   "use strict";
 
   var FALLBACK_API = "https://likeef-api.likeef.workers.dev";
+  var BUILDER_DEFAULT = "http://127.0.0.1:57321";
+  var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-builder/releases/latest";
   var LS_CHATS = "likeef.chats.v2";
   var LS_SET = "likeef.settings.v2";
   var MAX_CONTEXT = 12;
@@ -46,9 +48,9 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API };
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT };
     } catch (e) {
-      return { apiUrl: FALLBACK_API };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT };
     }
   }
 
@@ -76,6 +78,7 @@
           if (m.error) copy.error = m.error;
           if (m.image) copy.image = { prompt: m.image.prompt, data: m.image.data, seed: m.image.seed };
           if (m.video) copy.video = { name: m.video.name, scenes: m.video.scenes };
+          if (m.build && m.build.state === "done") copy.build = { state: "done", name: m.build.name, size: m.build.size };
           return copy;
         })
       };
@@ -105,6 +108,18 @@
 
   function api() {
     return String(settings.apiUrl || FALLBACK_API).replace(/\/+$/, "");
+  }
+
+  function builderUrl() {
+    return String(settings.builderUrl || BUILDER_DEFAULT).replace(/\/+$/, "");
+  }
+
+  function fetchBuilder(path, opts, timeout) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, timeout || 8000);
+    var o = Object.assign({}, opts || {});
+    o.signal = ctrl.signal;
+    return fetch(builderUrl() + path, o).finally(function () { clearTimeout(timer); });
   }
 
   function uid() {
@@ -307,6 +322,7 @@
 
     if (msg.image) bubble.appendChild(imageNode(msg));
     if (msg.video) bubble.appendChild(videoNode(msg));
+    if (msg.build) bubble.appendChild(buildNode(msg, index));
 
     wrap.appendChild(toolsNode(msg, index));
     return wrap;
@@ -398,6 +414,160 @@
       box.appendChild(el("div", "genimg__cap", msg.video.scenes.join(" · ")));
     }
     return box;
+  }
+
+  function buildNode(msg, index) {
+    var box = el("div", "build");
+    var b = msg.build || {};
+
+    if (b.state === "running") {
+      var st = el("div", "msg__status");
+      st.appendChild(el("span", "spinner"));
+      st.appendChild(el("span", null, b.text || "Собираю EXE"));
+      box.appendChild(st);
+      return box;
+    }
+
+    if (b.state === "done") {
+      box.appendChild(el("div", "build__title", "EXE готов: " + (b.name || "программа")));
+      if (b.size) box.appendChild(el("div", "build__meta", (b.size / 1024 / 1024).toFixed(1) + " МБ"));
+      if (b.url) {
+        var dl = el("button", "btn btn--primary", "Скачать EXE");
+        dl.type = "button";
+        dl.addEventListener("click", function () {
+          var a = document.createElement("a");
+          a.href = b.url;
+          a.download = b.name || "program.exe";
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(function () { a.remove(); }, 1000);
+        });
+        box.appendChild(dl);
+      } else {
+        box.appendChild(el("div", "build__meta", "Файл собран в прошлой сессии — соберите заново."));
+      }
+      return box;
+    }
+
+    if (b.state === "offline") {
+      box.appendChild(el("div", "build__title", "Сборка недоступна: LK Builder не запущен"));
+      var p1 = el("div", "build__meta");
+      p1.textContent = "Скачайте LK Builder, запустите LK-Builder.exe и нажмите «Собрать снова». Окно Builder можно свернуть.";
+      box.appendChild(p1);
+      var link = el("a", "btn btn--ghost", "Скачать LK Builder");
+      link.href = BUILDER_DOWNLOAD;
+      link.target = "_blank";
+      link.rel = "noopener";
+      box.appendChild(link);
+      var again = el("button", "tool-btn", "Собрать снова");
+      again.type = "button";
+      again.addEventListener("click", function () { retryBuild(index); });
+      box.appendChild(again);
+      return box;
+    }
+
+    box.appendChild(el("div", "build__title", "Не собралось"));
+    if (b.text) box.appendChild(el("div", "build__meta", b.text));
+    if (b.log) {
+      var pre = el("pre", "build__log");
+      pre.textContent = b.log;
+      box.appendChild(pre);
+    }
+    var retry = el("button", "tool-btn", "Попробовать снова");
+    retry.type = "button";
+    retry.addEventListener("click", function () { retryBuild(index); });
+    box.appendChild(retry);
+    return box;
+  }
+
+  function retryBuild(index) {
+    var chat = getChat();
+    if (!chat || !chat.messages[index]) return;
+    var b = chat.messages[index].build || {};
+    if (b.code) buildExe(chat, index, b.code);
+  }
+
+  function extractCode(text, langs) {
+    var re = /```([\w+#-]*)\n([\s\S]*?)(?:```|$)/g;
+    var m, last = null;
+    while ((m = re.exec(String(text || "")))) {
+      var lang = (m[1] || "").toLowerCase();
+      if (!langs.length || langs.indexOf(lang) !== -1) last = m[2];
+    }
+    return last;
+  }
+
+  function guessProgramName(code) {
+    var first = String(code || "").split("\n")[0];
+    var m = first.match(/([A-Za-z][A-Za-z0-9_]*)\.cs/);
+    if (m) return m[1];
+    var cls = String(code || "").match(/class\s+([A-Za-z][A-Za-z0-9_]*)/);
+    if (cls) return cls[1].slice(0, 30);
+    return "LikeApp";
+  }
+
+  async function buildExe(chat, aiIndex, codeOverride) {
+    var msg = chat.messages[aiIndex];
+    if (!msg) return;
+
+    var code = codeOverride || extractCode(msg.content, ["csharp", "cs", "c#", "dotnet"]);
+    if (!code) {
+      msg.build = { state: "error", text: "В ответе нет блока C# — собирать нечего." };
+      refresh(aiIndex);
+      return;
+    }
+
+    msg.build = { state: "running", text: "Проверяю LK Builder" };
+    refresh(aiIndex);
+    saveChats();
+
+    try {
+      var health = await fetchBuilder("/health", {}, 2500);
+      if (!health.ok) throw new Error("offline");
+    } catch (e) {
+      msg.build = { state: "offline", code: code };
+      refresh(aiIndex);
+      saveChats();
+      return;
+    }
+
+    msg.build = { state: "running", text: "Компилирую EXE (6–30 секунд)" };
+    refresh(aiIndex);
+
+    try {
+      var name = guessProgramName(code);
+      var res = await fetchBuilder("/build", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lang: "csharp", name: name, code: code })
+      }, 240000);
+      var data = await res.json();
+
+      if (!data.ok) {
+        msg.build = {
+          state: "error",
+          text: data.error || "Компилятор вернул ошибку",
+          log: String(data.log || "").slice(-2500),
+          code: code
+        };
+        refresh(aiIndex);
+        saveChats();
+        return;
+      }
+
+      var fileRes = await fetchBuilder(data.file, {}, 90000);
+      var blob = await fileRes.blob();
+      msg.build = {
+        state: "done",
+        url: URL.createObjectURL(blob),
+        name: data.name || name + ".exe",
+        size: data.size || blob.size
+      };
+    } catch (e) {
+      msg.build = { state: "error", text: friendlyError(e), code: code };
+    }
+    refresh(aiIndex);
+    saveChats();
   }
 
   function renderThread() {
@@ -520,6 +690,7 @@
       msg.content = acc.trim() || "Пустой ответ. Попробуйте переформулировать.";
       saveChats();
       refresh(aiIndex);
+      if (chatMode === "exe") await buildExe(chat, aiIndex);
     } catch (e) {
       bubble.classList.remove("cursor");
       var m = chat.messages[aiIndex];
@@ -853,6 +1024,7 @@
     if (/(?:^|[^а-яё])(игр[ауы]|игру|игре|игрой|играть)/.test(t)) return "game";
     if (/(?:^|[^а-яё])(видео|ролик|клип)/.test(t) || /анимаци[юя]/.test(t)) return "video";
     if (/(нарисуй|нарисуйте|нарису|сгенерируй.*(картин|изображен)|картинк[ауеи]|изображени[ея]|постер|иллюстраци[юя])/.test(t)) return "image";
+    if (/(?:^|[^а-яё])(exe|\.exe)|собери\s+(её|ее|это|программу|приложение)|собрать\s+.*exe|скомпилир/.test(t)) return "exe";
     if (/(создай файл|сделай файл|файл с|файл:|сгенерируй файл)/.test(t)) return "file";
     return "chat";
   }
@@ -1023,7 +1195,8 @@
       image: "Опишите картинку…",
       game: "Какую игру сделать?",
       file: "Какой файл создать?",
-      video: "О чём видео?"
+      video: "О чём видео?",
+      exe: "Опишите программу, которую собрать в EXE…"
     };
     els.input.placeholder = ph[mode] || "Напишите запрос…";
   }
@@ -1129,7 +1302,20 @@
   $("#settings-open").addEventListener("click", function () {
     $("#api-url").value = api();
     $("#api-status").textContent = "";
+    $("#builder-url").value = builderUrl();
+    $("#builder-status").textContent = "";
     dlg.showModal();
+  });
+
+  $("#check-builder").addEventListener("click", function () {
+    settings.builderUrl = $("#builder-url").value.trim() || BUILDER_DEFAULT;
+    saveSettings();
+    $("#builder-status").textContent = "Проверяю…";
+    fetchBuilder("/health", {}, 3000).then(function (r) { return r.json(); }).then(function (d) {
+      $("#builder-status").textContent = "Builder на связи, .NET " + (d.dotnet || "?");
+    }).catch(function () {
+      $("#builder-status").textContent = "Builder не запущен";
+    });
   });
 
   $("#check-api").addEventListener("click", function () {
@@ -1165,4 +1351,8 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
+
+
 
