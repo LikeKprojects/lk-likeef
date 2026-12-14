@@ -1,8 +1,8 @@
-// LikeEF API — прослойка между сайтом и бесплатными ИИ-провайдерами.
+﻿// LikeEF API v2 — прослойка между сайтом и бесплатными ИИ-провайдерами.
 // Ключи живут здесь, в переменных окружения, а не в браузере.
 //
-// Цепочка: Cloudflare Workers AI (без ключа) → Groq → OpenRouter.
-// Если провайдер ответил ошибкой или лимитом, запрос уходит следующему.
+// Текст:  Workers AI (Llama 4 Scout) → pollinations → gemini (если есть ключ)
+// Картинки: Flux в Workers AI, запасной — pollinations image.
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
 
@@ -20,26 +20,29 @@ function corsHeaders(request, env) {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+
   let allow = "";
   if (!allowed.length) allow = origin || "*";
   else if (allowed.includes("*")) allow = "*";
   else if (allowed.includes(origin)) allow = origin;
+  else if (isLocal) allow = origin;
 
   return {
     "Access-Control-Allow-Origin": allow || allowed[0] || "",
     "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Expose-Headers": "X-RateLimit-Left, X-Source-Title, X-Source-Url",
+    "Access-Control-Expose-Headers": "X-RateLimit-Left, X-Provider, X-Prompt-Used, X-Image-Seed",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin"
   };
 }
 
-async function rateLimit(env, ip) {
+async function rateLimit(env, ip, limitOverride, prefix) {
   if (!env.RATE_LIMIT) return { ok: true, left: null };
-  const limit = parseInt(env.RATE_LIMIT_PER_HOUR || "20", 10);
+  const limit = limitOverride || parseInt(env.RATE_LIMIT_PER_HOUR || "100", 10);
   const bucket = new Date().toISOString().slice(0, 13);
-  const key = "rl:" + ip + ":" + bucket;
+  const key = "rl:" + (prefix || "chat") + ":" + ip + ":" + bucket;
 
   try {
     const current = parseInt((await env.RATE_LIMIT.get(key)) || "0", 10);
@@ -51,35 +54,94 @@ async function rateLimit(env, ip) {
   }
 }
 
-const SYSTEM_PROMPT =
-  "Ты — LikeEF, помощник по работе с текстом. Отвечай по-русски, кратко и по делу. " +
-  "Если данных не хватает или ты не уверен — скажи об этом прямо, не выдумывай факты.";
+const BASE_PROMPT =
+  "Ты — LikeEF, ИИ-ассистент от LK. Отвечай по-русски, кратко и по делу: без вступлений, " +
+  "извинений, повторения вопроса и «конечно, давай сделаем». Сразу суть.\n" +
+  "Простые вопросы — 1–3 предложения. Длинно — только если просят код, план, инструкцию или файл.\n" +
+  "Факты не выдумывай. Если не знаешь или не уверен — скажи прямо.\n" +
+  "Оформляй markdown: короткие списки, **жирный** только для главного.\n\n" +
+  "Артефакты:\n" +
+  "• Код — в блоке ```язык, первая строка — имя файла комментарием: `// script.js`, `<!-- index.html -->`, `# main.py`.\n" +
+  "• Игра или сайт — один самодостаточный HTML-файл: HTML + CSS + JS вместе, без внешних библиотек, CDN и запросов в сеть. " +
+  "Управление мышью/клавиатурой и касанием, адаптивная вёрстка, сразу играбельно.\n" +
+  "• Документ (txt, md, csv, json) — готовое содержимое в блоке с именем файла.\n" +
+  "Внутри файла не должно быть пояснений — только сам код или содержимое.\n" +
+  "Если задача непонятна — задай один короткий уточняющий вопрос.";
+
+const MODE_PROMPTS = {
+  game:
+    "\n\nЗадача: игра. Верни один HTML-файл в блоке ```html (первая строка `<!-- game.html -->`). " +
+    "Требования: холст или DOM на весь экран и адаптивно; без внешних ресурсов; управление стрелками/WASD и касанием " +
+    "(свайпы или экранные кнопки); счёт; экран «Игра окончена» с кнопкой «Заново» вместо alert(); " +
+    "цикл через requestAnimationFrame; на старте игра не должна сразу проигрываться. " +
+    "После файла — 2–3 строки: цель и управление.",
+  file:
+    "\n\nЗадача: создать файл. Верни только содержимое файла в одном блоке кода, первая строка — имя файла. " +
+    "Ничего не объясняй до или после, кроме одной короткой строки.",
+  site:
+    "\n\nЗадача: сайт или страница. Верни один HTML-файл в блоке ```html (первая строка `<!-- index.html -->`), " +
+    "все стили и скрипты внутри, без внешних зависимостей. После блока — одна строка о том, что получилось.",
+  video:
+    "\n\nЗадача: раскадровка для видео. Разбей идею на 5 кадров. Верни ТОЛЬКО JSON-массив без markdown и пояснений: " +
+    '[{"prompt":"english prompt for image generation","caption":"русская подпись до 55 символов"}, ...] ' +
+    "Промпты — кинематографичные, одинаковый стиль и персонажи во всех кадрах.",
+  short:
+    "\n\nОтвечай максимально кратко: одна-две фразы, без списков."
+};
 
 function buildMessages(body) {
-  const messages = [];
-  messages.push({ role: "system", content: SYSTEM_PROMPT });
+  const mode = String(body.mode || "chat");
+  const messages = [{ role: "system", content: BASE_PROMPT + (MODE_PROMPTS[mode] || "") }];
 
-  const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  const history = Array.isArray(body.history) ? body.history.slice(-12) : [];
   history.forEach((m) => {
     if (!m || !m.role || !m.content) return;
     if (m.role !== "user" && m.role !== "assistant") return;
-    messages.push({ role: m.role, content: String(m.content).slice(0, 4000) });
+    messages.push({ role: m.role, content: String(m.content).slice(0, 6000) });
   });
 
-  const context = (body.context || "").toString().slice(0, 8000);
-  const prompt = (body.prompt || "").toString().slice(0, 4000);
-
-  const content = (context ? "Текст:\n" + context + "\n\n" : "") + (prompt || "Перескажи текст и выдели главное.");
-  messages.push({ role: "user", content: content });
+  const prompt = (body.prompt || "").toString().slice(0, 6000);
+  messages.push({ role: "user", content: prompt || "Привет" });
   return messages;
 }
 
 /* ---------- провайдеры ---------- */
 
+async function askPollinations(env, messages, opts) {
+  const model = env.POLLINATIONS_MODEL || "openai-fast";
+  const res = await fetch("https://text.pollinations.ai/openai", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: (opts && opts.temperature) || 0.6,
+      max_tokens: (opts && opts.maxTokens) || 4096,
+      stream: !!(opts && opts.stream)
+    }),
+    signal: AbortSignal.timeout((opts && opts.timeout) || 90000)
+  });
+
+  if (!res.ok) {
+    const detail = (await res.text()).slice(0, 160);
+    throw new Error("pollinations ответил " + res.status + ": " + detail);
+  }
+  return res;
+}
+
+async function askPollinationsText(env, messages, opts) {
+  const res = await askPollinations(env, messages, opts);
+  const data = await res.json();
+  const text =
+    data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text) throw new Error("пустой ответ pollinations");
+  return { text, provider: "pollinations:" + (data.model || env.POLLINATIONS_MODEL || "openai-fast") };
+}
+
 async function askWorkersAI(env, messages) {
   if (!env.AI) throw new Error("Workers AI не подключён");
-  const model = env.AI_MODEL || "@cf/meta/llama-3.1-8b-instruct";
-  const result = await env.AI.run(model, { messages, max_tokens: 800 });
+  const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+  const result = await env.AI.run(model, { messages, max_tokens: 4096 });
   const text =
     (result && result.response) ||
     (result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content);
@@ -94,7 +156,8 @@ async function askOpenAICompatible(url, key, model, messages, providerName, extr
       { "Content-Type": "application/json", Authorization: "Bearer " + key },
       extraHeaders || {}
     ),
-    body: JSON.stringify({ model, messages, temperature: 0.5, max_tokens: 800 })
+    body: JSON.stringify({ model, messages, temperature: 0.6, max_tokens: 4096 }),
+    signal: AbortSignal.timeout(90000)
   });
 
   if (!res.ok) {
@@ -131,26 +194,6 @@ async function askOpenRouter(env, messages) {
   );
 }
 
-async function askPollinations(env, messages) {
-  const model = env.POLLINATIONS_MODEL || "openai";
-  const res = await fetch("https://text.pollinations.ai/openai", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, temperature: 0.5 })
-  });
-
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 160);
-    throw new Error("pollinations ответил " + res.status + ": " + detail);
-  }
-
-  const data = await res.json();
-  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-  if (!text) throw new Error("пустой ответ pollinations");
-  return { text, provider: "pollinations:" + model };
-}
-
-// GigaChat: свой OAuth, токен живёт 30 минут, поэтому кешируем в памяти изолята.
 let gigaToken = { value: "", expires: 0 };
 
 async function gigaChatToken(env) {
@@ -203,9 +246,10 @@ async function askGigaChat(env, messages) {
     body: JSON.stringify({
       model: env.GIGACHAT_MODEL || "GigaChat",
       messages,
-      temperature: 0.5,
-      max_tokens: 800
-    })
+      temperature: 0.6,
+      max_tokens: 2048
+    }),
+    signal: AbortSignal.timeout(90000)
   });
 
   if (!res.ok) {
@@ -238,7 +282,7 @@ async function askGemini(env, messages) {
 
   const body = {
     contents,
-    generationConfig: { temperature: 0.5, maxOutputTokens: 800 }
+    generationConfig: { temperature: 0.6, maxOutputTokens: 4096 }
   };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
 
@@ -249,7 +293,8 @@ async function askGemini(env, messages) {
     {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90000)
     }
   );
 
@@ -269,92 +314,17 @@ async function askGemini(env, messages) {
   return { text, provider: "gemini:" + model };
 }
 
-/* ---------- Википедия как источник ---------- */
-
-const WIKI_API = "https://ru.wikipedia.org/w/api.php";
-const WIKI_UA = "LikeEF/1.0 (+https://likekprojects.github.io/lk-likeef/)";
-
-const WIKI_STOP = new Set([
-  "что", "такое", "это", "как", "скажи", "слово", "ответь", "пожалуйста", "мне", "для",
-  "про", "чем", "кто", "где", "когда", "почему", "зачем", "какой", "какая", "какие",
-  "можно", "нужно", "дай", "объясни", "кратко", "одним", "двумя", "предложениями",
-  "перескажи", "текст", "текста", "расскажи", "будет", "если", "есть", "быть",
-  "сколько", "число", "числом", "ответ", "умножить", "прибавь", "плюс", "минус",
-  "разделить", "стоит", "нужен", "нужна", "можешь", "помоги", "помочь",
-  "предложением", "предложение", "словом", "фразой", "кратко"
-]);
-
-function wikiKeywords(query) {
-  return (String(query).toLowerCase().match(/[a-zа-яё0-9]{4,}/gi) || [])
-    .filter(function (w) { return !WIKI_STOP.has(w); });
-}
-
-function wikiRelevant(words, hit) {
-  if (!words.length) return false;
-  const title = String(hit.title || "").toLowerCase();
-
-  return words.some(function (w) {
-    const stem = w.length > 6 ? w.slice(0, w.length - 2) : w;
-    return title.indexOf(stem) !== -1;
-  });
-}
-
-async function wikiLookup(query) {
-  const q = String(query || "").slice(0, 200).trim();
-  if (q.length < 3) return null;
-
-  const words = wikiKeywords(q);
-  const searchQuery = words.length ? words.join(" ") : q;
-
-  const searchUrl =
-    WIKI_API + "?action=query&list=search&format=json&origin=*&srlimit=3&srsearch=" + encodeURIComponent(searchQuery);
-
-  const sres = await fetch(searchUrl, {
-    headers: { "User-Agent": WIKI_UA },
-    signal: AbortSignal.timeout(4000)
-  });
-  if (!sres.ok) return null;
-
-  const sdata = await sres.json();
-  const hits = (sdata && sdata.query && sdata.query.search) || [];
-  const hit = hits.filter(function (h) { return wikiRelevant(words, h); })[0];
-  if (!hit) return null;
-
-  const extractUrl =
-    WIKI_API +
-    "?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=" +
-    encodeURIComponent(hit.title);
-
-  const eres = await fetch(extractUrl, {
-    headers: { "User-Agent": WIKI_UA },
-    signal: AbortSignal.timeout(4000)
-  });
-  if (!eres.ok) return null;
-
-  const edata = await eres.json();
-  const pages = edata && edata.query && edata.query.pages;
-  const first = pages ? pages[Object.keys(pages)[0]] : null;
-  const extract = first && first.extract ? String(first.extract).trim().slice(0, 1500) : "";
-  if (!extract) return null;
-
-  return {
-    title: hit.title,
-    extract,
-    url: "https://ru.wikipedia.org/?curid=" + hit.pageid
-  };
-}
-
 function providerChain(env) {
-  const configured = (env.PROVIDER_ORDER || "gigachat,pollinations,cloudflare,groq,openrouter")
+  const configured = (env.PROVIDER_ORDER || "cloudflare,pollinations,gemini,groq,openrouter,gigachat")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
   const map = {
+    pollinations: (m) => askPollinationsText(env, m),
     gemini: (m) => askGemini(env, m),
     gigachat: (m) => askGigaChat(env, m),
-    pollinations: (m) => askPollinations(env, m),
-    cloudflare: () => askWorkersAI(env, null),
+    cloudflare: (m) => askWorkersAI(env, m),
     groq: (m) => askGroq(env, m),
     openrouter: (m) => askOpenRouter(env, m)
   };
@@ -362,62 +332,7 @@ function providerChain(env) {
   return configured.filter((name) => map[name]).map((name) => ({ name, run: map[name] }));
 }
 
-/* ---------- обработчики ---------- */
-
-async function handleChat(request, env, cors) {
-  let body;
-  try {
-    body = await request.json();
-  } catch (e) {
-    return json({ error: "Некорректный JSON" }, 400, cors);
-  }
-
-  const messages = buildMessages(body || {});
-
-  let wiki = null;
-  try {
-    wiki = await wikiLookup((body && body.prompt) || (body && body.context) || "");
-  } catch (e) {
-    wiki = null;
-  }
-  if (wiki && messages.length) {
-    const last = messages[messages.length - 1];
-    last.content +=
-      "\n\nСправка из Википедии («" + wiki.title + "»):\n" + wiki.extract +
-      "\n\nОпирайся на справку, если она отвечает на вопрос. Если не отвечает — скажи прямо и не выдумывай.";
-  }
-
-  const chain = providerChain(env);
-  if (!chain.length) {
-    return json({ error: "Ни один провайдер не настроен" }, 503, cors);
-  }
-
-  const errors = [];
-  for (const provider of chain) {
-    try {
-      const result = provider.name === "cloudflare"
-        ? await askWorkersAI(env, messages)
-        : await provider.run(messages);
-      return json(
-        {
-          answer: String(result.text),
-          provider: result.provider,
-          source: wiki ? { title: wiki.title, url: wiki.url } : null
-        },
-        200,
-        cors
-      );
-    } catch (e) {
-      errors.push(provider.name + ": " + (e && e.message ? e.message : String(e)));
-    }
-  }
-
-  return json(
-    { error: "Все провайдеры недоступны", details: errors },
-    502,
-    cors
-  );
-}
+/* ---------- поток ---------- */
 
 function sseToTextStream(stream) {
   const reader = stream.getReader();
@@ -448,7 +363,14 @@ function sseToTextStream(stream) {
 
           try {
             const parsed = JSON.parse(payload);
-            if (typeof parsed.response === "string") out += parsed.response;
+            const choice = parsed.choices && parsed.choices[0];
+            if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content) {
+              out += choice.delta.content;
+            } else if (typeof parsed.response === "string" && parsed.response) {
+              out += parsed.response;
+            } else if (choice && choice.message && typeof choice.message.content === "string") {
+              out += choice.message.content;
+            }
           } catch (e) {
             // неполная строка: дождёмся следующего куска
           }
@@ -473,49 +395,219 @@ async function handleChatStream(request, env, cors) {
     return json({ error: "Некорректный JSON" }, 400, cors);
   }
 
-  if (!env.AI) {
-    return json({ error: "Потоковый ответ недоступен" }, 503, cors);
+  const messages = buildMessages(body || {});
+  const chatMode = String((body && body.mode) || "chat");
+  const big = chatMode === "game" || chatMode === "site" || chatMode === "file";
+
+  // 1. Workers AI: основная модель, всегда доступна и отвечает потоком.
+  if (env.AI) {
+    try {
+      const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+      const stream = await env.AI.run(model, {
+        messages,
+        max_tokens: big ? 6000 : 4096,
+        stream: true
+      });
+      if (stream && typeof stream.getReader === "function") {
+        const headers = Object.assign({}, cors, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Provider": "cloudflare:" + model
+        });
+        return new Response(sseToTextStream(stream), { status: 200, headers });
+      }
+    } catch (e) {
+      // идём дальше
+    }
+  }
+
+  // 2. Pollinations: сильная модель, но бесплатный лимит жёсткий.
+  try {
+    const res = await askPollinations(env, messages, { stream: true, maxTokens: big ? 6000 : 4096 });
+    const headers = Object.assign({}, cors, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Provider": "pollinations"
+    });
+    return new Response(sseToTextStream(res.body), { status: 200, headers });
+  } catch (e) {
+    // идём дальше
+  }
+
+  // 3. Обычный запрос с фолбэком по цепочке — отдаём одним куском.
+  const chain = providerChain(env);
+  const errors = [];
+  for (const provider of chain) {
+    try {
+      const result = await provider.run(messages);
+      const headers = Object.assign({}, cors, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Provider": result.provider
+      });
+      return new Response(result.text, { status: 200, headers });
+    } catch (e) {
+      errors.push(provider.name + ": " + (e && e.message ? e.message : String(e)));
+    }
+  }
+
+  return json({ error: "Все провайдеры недоступны", details: errors }, 502, cors);
+}
+
+async function handleChat(request, env, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch (e) {
+    return json({ error: "Некорректный JSON" }, 400, cors);
   }
 
   const messages = buildMessages(body || {});
+  const chain = providerChain(env);
+  if (!chain.length) {
+    return json({ error: "Ни один провайдер не настроен" }, 503, cors);
+  }
 
-  let wiki = null;
+  const errors = [];
+  for (const provider of chain) {
+    try {
+      const result = await provider.run(messages);
+      return json(
+        { answer: String(result.text), provider: result.provider },
+        200,
+        Object.assign({}, cors, { "X-Provider": result.provider })
+      );
+    } catch (e) {
+      errors.push(provider.name + ": " + (e && e.message ? e.message : String(e)));
+    }
+  }
+
+  return json({ error: "Все провайдеры недоступны", details: errors }, 502, cors);
+}
+
+/* ---------- картинки ---------- */
+
+function clampInt(value, min, max, fallback) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+async function enhancePrompt(env, prompt) {
+  const messages = [
+    {
+      role: "system",
+      content:
+        "Ты превращаешь описание картинки в промпт для генератора изображений (Flux). " +
+        "Отвечай только промптом на английском, одной строкой, без кавычек и пояснений. " +
+        "Добавляй стиль, свет, композицию, качество."
+    },
+    { role: "user", content: prompt }
+  ];
+
+  let text = "";
   try {
-    wiki = await wikiLookup((body && body.prompt) || (body && body.context) || "");
+    if (env.AI) {
+      const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+      const result = await env.AI.run(model, { messages, max_tokens: 160 });
+      text =
+        (result && result.response) ||
+        (result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content) ||
+        "";
+    }
   } catch (e) {
-    wiki = null;
-  }
-  if (wiki && messages.length) {
-    const last = messages[messages.length - 1];
-    last.content +=
-      "\n\nСправка из Википедии («" + wiki.title + "»):\n" + wiki.extract +
-      "\n\nОпирайся на справку, если она отвечает на вопрос. Если не отвечает — скажи прямо и не выдумывай.";
+    text = "";
   }
 
-  const model = env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+  if (!text) {
+    try {
+      const result = await askPollinationsText(env, messages, { temperature: 0.7, maxTokens: 200, timeout: 20000 });
+      text = result.text || "";
+    } catch (e) {
+      text = "";
+    }
+  }
 
-  let stream;
+  return String(text)
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/\s+/g, " ")
+    .slice(0, 600) || prompt;
+}
+
+async function handleImage(request, env, cors) {
+  const url = new URL(request.url);
+  const prompt = (url.searchParams.get("prompt") || "").slice(0, 800).trim();
+  if (!prompt) return json({ error: "Нет описания" }, 400, cors);
+
+  const seed = url.searchParams.get("seed") || String(Math.floor(Math.random() * 1e9));
+  const model = url.searchParams.get("model") || "flux";
+
+  let finalPrompt = prompt;
+  if (url.searchParams.get("enhance") === "1") {
+    try {
+      finalPrompt = await enhancePrompt(env, prompt);
+    } catch (e) {
+      finalPrompt = prompt;
+    }
+  }
+
+  // Основной генератор — Flux в Workers AI: без ключей, работает с серверных IP.
+  if (env.AI) {
+    try {
+      const result = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
+        prompt: finalPrompt.slice(0, 600),
+        steps: 4
+      });
+      const b64 = result && result.image;
+      if (b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const headers = Object.assign({}, cors, {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "public, max-age=86400",
+          "X-Prompt-Used": encodeURIComponent(finalPrompt.slice(0, 200)),
+          "X-Image-Seed": String(seed)
+        });
+        return new Response(bytes, { status: 200, headers });
+      }
+    } catch (e) {
+      // переходим к запасному генератору
+    }
+  }
+
+  const width = clampInt(url.searchParams.get("w"), 256, 1536, 1024);
+  const height = clampInt(url.searchParams.get("h"), 256, 1536, 1024);
+
+  const target =
+    "https://image.pollinations.ai/prompt/" +
+    encodeURIComponent(finalPrompt) +
+    "?width=" + width + "&height=" + height +
+    "&nologo=true&model=" + encodeURIComponent(model) +
+    "&seed=" + encodeURIComponent(seed) +
+    "&enhance=false&safe=false";
+
+  let res;
   try {
-    stream = await env.AI.run(model, { messages, max_tokens: 800, stream: true });
+    res = await fetch(target, { signal: AbortSignal.timeout(90000) });
   } catch (e) {
-    return json({ error: "Модель недоступна", detail: String((e && e.message) || e) }, 502, cors);
+    return json({ error: "Генератор не ответил", detail: String((e && e.message) || e) }, 504, cors);
   }
 
-  if (!stream || typeof stream.getReader !== "function") {
-    return json({ error: "Поток недоступен" }, 502, cors);
+  if (!res.ok) {
+    return json({ error: "Генератор недоступен", status: res.status }, 502, cors);
   }
 
   const headers = Object.assign({}, cors, {
-    "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": "no-store"
+    "Content-Type": res.headers.get("Content-Type") || "image/jpeg",
+    "Cache-Control": "public, max-age=86400",
+    "X-Prompt-Used": encodeURIComponent(finalPrompt.slice(0, 200)),
+    "X-Image-Seed": String(seed)
   });
-  if (wiki) {
-    headers["X-Source-Title"] = encodeURIComponent(wiki.title);
-    headers["X-Source-Url"] = wiki.url;
-  }
-
-  return new Response(sseToTextStream(stream), { status: 200, headers });
+  return new Response(res.body, { status: 200, headers });
 }
+
+/* ---------- маршруты ---------- */
 
 export default {
   async fetch(request, env) {
@@ -530,40 +622,45 @@ export default {
       return json(
         {
           ok: true,
+          model: env.AI_MODEL || env.POLLINATIONS_MODEL || "llama",
           providers: {
+            pollinations: true,
             gemini: !!env.GEMINI_API_KEY,
             gigachat: !!(env.GIGACHAT_AUTH_KEY || (env.GIGACHAT_CLIENT_ID && env.GIGACHAT_CLIENT_SECRET)),
-            pollinations: true,
             cloudflare: !!env.AI,
             groq: !!env.GROQ_API_KEY,
             openrouter: !!env.OPENROUTER_API_KEY
           },
-          rateLimit: env.RATE_LIMIT ? parseInt(env.RATE_LIMIT_PER_HOUR || "20", 10) : null
+          rateLimit: env.RATE_LIMIT ? parseInt(env.RATE_LIMIT_PER_HOUR || "100", 10) : null
         },
         200,
         cors
       );
     }
 
+    if (url.pathname === "/api/image") {
+      if (request.method !== "GET") return json({ error: "Метод не поддерживается" }, 405, cors);
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const limit = await rateLimit(env, ip, 60, "img");
+      if (!limit.ok) return json({ error: "Слишком много картинок. Подождите немного." }, 429, cors);
+      return handleImage(request, env, cors);
+    }
+
     if (url.pathname === "/api/chat/stream" || url.pathname === "/api/chat-stream") {
       if (request.method !== "POST") return json({ error: "Метод не поддерживается" }, 405, cors);
-      const streamIp = request.headers.get("CF-Connecting-IP") || "unknown";
-      const streamLimit = await rateLimit(env, streamIp);
-      if (!streamLimit.ok) {
-        return json({ error: "Слишком много запросов. Попробуйте позже.", limit: streamLimit.limit }, 429, cors);
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const limit = await rateLimit(env, ip, null, "chat");
+      if (!limit.ok) {
+        return json({ error: "Слишком много запросов. Попробуйте позже.", limit: limit.limit }, 429, cors);
       }
       return handleChatStream(request, env, cors);
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-      const limit = await rateLimit(env, ip);
+      const limit = await rateLimit(env, ip, null, "chat");
       if (!limit.ok) {
-        return json(
-          { error: "Слишком много запросов. Попробуйте позже.", limit: limit.limit },
-          429,
-          cors
-        );
+        return json({ error: "Слишком много запросов. Попробуйте позже.", limit: limit.limit }, 429, cors);
       }
       const response = await handleChat(request, env, cors);
       if (limit.left !== null) response.headers.set("X-RateLimit-Left", String(limit.left));

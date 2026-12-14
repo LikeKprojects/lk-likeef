@@ -1,15 +1,14 @@
-// LikeEF — service worker. Кэширует оболочку, чтобы приложение открывалось
-// без сети и работали инструменты без модели. Запросы чата (другой домен) не трогает.
+﻿// LikeEF вЂ” service worker. РљСЌС€РёСЂСѓРµС‚ РѕР±РѕР»РѕС‡РєСѓ, С‡С‚РѕР±С‹ РїСЂРёР»РѕР¶РµРЅРёРµ РѕС‚РєСЂС‹РІР°Р»РѕСЃСЊ
+// Р±РµР· СЃРµС‚Рё Рё СЂР°Р±РѕС‚Р°Р»Рё РёРЅСЃС‚СЂСѓРјРµРЅС‚С‹ Р±РµР· РјРѕРґРµР»Рё. Р—Р°РїСЂРѕСЃС‹ С‡Р°С‚Р° (РґСЂСѓРіРѕР№ РґРѕРјРµРЅ) РЅРµ С‚СЂРѕРіР°РµС‚.
 
-const CACHE = "likeef-shell-v1";
+const CACHE = "likeef-shell-v2";
 
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/style.css",
-  "./assets/app.js?v=6",
-  "./assets/kb.js?v=1",
+  "./assets/app.js",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
   "./docs/terms.html",
@@ -24,7 +23,7 @@ self.addEventListener("install", (event) => {
       Promise.all(
         SHELL.map((url) =>
           cache.add(url).catch(() => {
-            // один недоступный файл не должен ломать установку
+            // РѕРґРёРЅ РЅРµРґРѕСЃС‚СѓРїРЅС‹Р№ С„Р°Р№Р» РЅРµ РґРѕР»Р¶РµРЅ Р»РѕРјР°С‚СЊ СѓСЃС‚Р°РЅРѕРІРєСѓ
           })
         )
       )
@@ -76,3 +75,4 @@ self.addEventListener("fetch", (event) => {
     })
   );
 });
+

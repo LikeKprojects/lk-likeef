@@ -1,14 +1,14 @@
-{
-  "name": "LikeEF — помощник по тексту",
+﻿{
+  "name": "LikeEF — ИИ-ассистент",
   "short_name": "LikeEF",
-  "description": "Пересказ, ключевые слова, тональность и чат с языковой моделью. Инструменты без модели работают офлайн.",
+  "description": "ИИ-ассистент: текст, код, игры, сайты, картинки, файлы и видео.",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#0a0912",
-  "theme_color": "#7c5cff",
+  "theme_color": "#0d0b14",
   "categories": ["productivity", "utilities"],
   "icons": [
     {
@@ -25,3 +25,4 @@
     }
   ]
 }
+

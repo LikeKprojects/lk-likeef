@@ -1,33 +1,35 @@
-name = "likeef-api"
+﻿name = "likeef-api"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
-# Workers AI: привязка даёт бесплатный дневной лимит, ключ не нужен.
+# Workers AI: РїСЂРёРІСЏР·РєР° РґР°С‘С‚ Р±РµСЃРїР»Р°С‚РЅС‹Р№ РґРЅРµРІРЅРѕР№ Р»РёРјРёС‚, РєР»СЋС‡ РЅРµ РЅСѓР¶РµРЅ.
 [ai]
 binding = "AI"
 
 [vars]
-# Откуда разрешены запросы. Через запятую, можно несколько.
+# РћС‚РєСѓРґР° СЂР°Р·СЂРµС€РµРЅС‹ Р·Р°РїСЂРѕСЃС‹. Р§РµСЂРµР· Р·Р°РїСЏС‚СѓСЋ, РјРѕР¶РЅРѕ РЅРµСЃРєРѕР»СЊРєРѕ.
 ALLOWED_ORIGINS = "https://likekprojects.github.io"
-# Сколько запросов в час с одного IP.
-RATE_LIMIT_PER_HOUR = "20"
-# Порядок провайдеров: gemini (ключ), openrouter, pollinations, cloudflare, groq, gigachat
-PROVIDER_ORDER = "gemini,openrouter,pollinations,cloudflare,groq,gigachat"
-# Модель Gemini
+# РЎРєРѕР»СЊРєРѕ Р·Р°РїСЂРѕСЃРѕРІ РІ С‡Р°СЃ СЃ РѕРґРЅРѕРіРѕ IP.
+RATE_LIMIT_PER_HOUR = "100"
+# РџРѕСЂСЏРґРѕРє РїСЂРѕРІР°Р№РґРµСЂРѕРІ: gemini (РєР»СЋС‡), openrouter, pollinations, cloudflare, groq, gigachat
+PROVIDER_ORDER = "cloudflare,pollinations,gemini,groq,openrouter,gigachat"
+# РњРѕРґРµР»СЊ Gemini
 GEMINI_MODEL = "gemini-2.5-flash"
-# GigaChat: модель и тип доступа (PERS — для физлиц, B2B — для юрлиц)
+# GigaChat: РјРѕРґРµР»СЊ Рё С‚РёРї РґРѕСЃС‚СѓРїР° (PERS вЂ” РґР»СЏ С„РёР·Р»РёС†, B2B вЂ” РґР»СЏ СЋСЂР»РёС†)
 GIGACHAT_MODEL = "GigaChat"
 GIGACHAT_SCOPE = "GIGACHAT_API_PERS"
-# Модель бесплатного провайдера без ключа
-POLLINATIONS_MODEL = "openai"
-# Модель Workers AI
-AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# РњРѕРґРµР»СЊ Р±РµСЃРїР»Р°С‚РЅРѕРіРѕ РїСЂРѕРІР°Р№РґРµСЂР° Р±РµР· РєР»СЋС‡Р°
+POLLINATIONS_MODEL = "openai-fast"
+# РњРѕРґРµР»СЊ Workers AI
+AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
 
 [[kv_namespaces]]
 binding = "RATE_LIMIT"
 id = "75ea44da11304581b1a73ec169a59e30"
 
-# Секреты задаются командами, в файл не пишутся:
+# РЎРµРєСЂРµС‚С‹ Р·Р°РґР°СЋС‚СЃСЏ РєРѕРјР°РЅРґР°РјРё, РІ С„Р°Р№Р» РЅРµ РїРёС€СѓС‚СЃСЏ:
 #   npx wrangler secret put GEMINI_API_KEY
-#   npx wrangler secret put GIGACHAT_AUTH_KEY     (строка Authorization из кабинета Сбера)
+#   npx wrangler secret put GIGACHAT_AUTH_KEY     (СЃС‚СЂРѕРєР° Authorization РёР· РєР°Р±РёРЅРµС‚Р° РЎР±РµСЂР°)
 #   npx wrangler secret put OPENROUTER_API_KEY
+
+
