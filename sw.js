@@ -1,14 +1,14 @@
-﻿// LikeEF вЂ” service worker. РљСЌС€РёСЂСѓРµС‚ РѕР±РѕР»РѕС‡РєСѓ, С‡С‚РѕР±С‹ РїСЂРёР»РѕР¶РµРЅРёРµ РѕС‚РєСЂС‹РІР°Р»РѕСЃСЊ
-// Р±РµР· СЃРµС‚Рё Рё СЂР°Р±РѕС‚Р°Р»Рё РёРЅСЃС‚СЂСѓРјРµРЅС‚С‹ Р±РµР· РјРѕРґРµР»Рё. Р—Р°РїСЂРѕСЃС‹ С‡Р°С‚Р° (РґСЂСѓРіРѕР№ РґРѕРјРµРЅ) РЅРµ С‚СЂРѕРіР°РµС‚.
+﻿// LikeEF — service worker. Оболочка приложения доступна офлайн,
+// но свежие файлы всегда берутся из сети (network-first), чтобы обновления применялись сразу.
 
-const CACHE = "likeef-shell-v2";
+const CACHE = "likeef-shell-v3";
 
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/style.css",
-  "./assets/app.js",
+  "./assets/style.css?v=2",
+  "./assets/app.js?v=2",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
   "./docs/terms.html",
@@ -23,7 +23,7 @@ self.addEventListener("install", (event) => {
       Promise.all(
         SHELL.map((url) =>
           cache.add(url).catch(() => {
-            // РѕРґРёРЅ РЅРµРґРѕСЃС‚СѓРїРЅС‹Р№ С„Р°Р№Р» РЅРµ РґРѕР»Р¶РµРЅ Р»РѕРјР°С‚СЊ СѓСЃС‚Р°РЅРѕРІРєСѓ
+            // один недоступный файл не должен ломать установку
           })
         )
       )
@@ -47,32 +47,21 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-          return response;
-        })
-        .catch(() =>
-          caches.match(request).then((hit) => hit || caches.match("./index.html"))
-        )
-    );
-    return;
-  }
-
   event.respondWith(
-    caches.match(request).then((hit) => {
-      if (hit) return hit;
-      return fetch(request).then((response) => {
+    fetch(request)
+      .then((response) => {
         if (response && response.status === 200) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
         }
         return response;
-      });
-    })
+      })
+      .catch(() =>
+        caches.match(request).then((hit) => {
+          if (hit) return hit;
+          if (request.mode === "navigate") return caches.match("./index.html");
+          return new Response("", { status: 503 });
+        })
+      )
   );
 });
-

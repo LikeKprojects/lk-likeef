@@ -1025,11 +1025,20 @@
     els.connText.textContent = text;
   }
 
+  function prettyModel(m) {
+    m = String(m || "");
+    if (/llama-4/i.test(m)) return "Llama 4";
+    if (/llama-3/i.test(m)) return "Llama 3";
+    if (/qwen/i.test(m)) return "Qwen";
+    if (/gemini/i.test(m)) return "Gemini";
+    return "ИИ";
+  }
+
   function checkApi() {
     return fetch(api() + "/api/health")
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        setConn(true, d.model || "ИИ");
+        setConn(true, prettyModel(d.model));
         return d;
       })
       .catch(function () {
