@@ -430,7 +430,7 @@
 
     if (b.state === "done") {
       box.appendChild(el("div", "build__title", "EXE готов: " + (b.name || "программа")));
-      if (b.size) box.appendChild(el("div", "build__meta", (b.size / 1024 / 1024).toFixed(1) + " МБ"));
+      if (b.size) box.appendChild(el("div", "build__meta", (b.size / 1024 / 1024).toFixed(1) + " МБ" + (b.note ? " · " + b.note : "")));
       if (b.url) {
         var dl = el("button", "btn btn--primary", "Скачать EXE");
         dl.type = "button";
@@ -506,7 +506,23 @@
     return "LikeApp";
   }
 
-  async function buildExe(chat, aiIndex, codeOverride) {
+  async function requestFix(code, log) {
+    var prompt = "Сборка программы не удалась. Исправь код и верни полный компилируемый файл Program.cs на C# (WinForms, .NET 10) " +
+      "в одном блоке ```csharp. Только код, без пояснений.\n\nОшибки компилятора:\n" + String(log).slice(-1500) +
+      "\n\nТекущий код:\n```csharp\n" + code + "\n```";
+    var res = await fetchRetry(api() + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: prompt, history: [], mode: "exe" }),
+      signal: controller ? controller.signal : undefined
+    }, 2);
+    if (!res.ok) return "";
+    var data = await res.json();
+    return extractCode(data.answer || "", ["csharp", "cs", "c#", "dotnet"]) || "";
+  }
+
+  async function buildExe(chat, aiIndex, codeOverride, attempt) {
+    attempt = attempt || 0;
     var msg = chat.messages[aiIndex];
     if (!msg) return;
 
@@ -544,6 +560,15 @@
       var data = await res.json();
 
       if (!data.ok) {
+        if (!attempt) {
+          msg.build = { state: "running", text: "Ошибка компиляции — исправляю код" };
+          refresh(aiIndex);
+          var fixed = "";
+          try { fixed = await requestFix(code, data.log || data.error || ""); } catch (e) { fixed = ""; }
+          if (fixed && fixed !== code) {
+            return buildExe(chat, aiIndex, fixed, 1);
+          }
+        }
         msg.build = {
           state: "error",
           text: data.error || "Компилятор вернул ошибку",
@@ -561,7 +586,8 @@
         state: "done",
         url: URL.createObjectURL(blob),
         name: data.name || name + ".exe",
-        size: data.size || blob.size
+        size: data.size || blob.size,
+        note: attempt ? "Код исправлен после ошибки компиляции" : ""
       };
     } catch (e) {
       msg.build = { state: "error", text: friendlyError(e), code: code };
@@ -1351,6 +1377,8 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
 
 
 

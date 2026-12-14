@@ -77,6 +77,7 @@ const MODE_PROMPTS = {
     "все классы в одном файле; обязателен [STAThread] static void Main() с Application.SetHighDpiMode(HighDpiMode.PerMonitorV2), " +
     "Application.EnableVisualStyles(), Application.SetCompatibleTextRenderingDefault(false) и Application.Run(form); " +
     "без NuGet, без внешних файлов, картинок, БД и сети; интерфейс создавай кодом, размер окна задавай явно. " +
+    "Разрешены только System.Windows.Forms, System.Drawing и стандартные типы: не используй System.Data, System.IO, System.Net, System.Xml. " +
     "Первая строка блока — имя файла, например // Calculator.cs. После блока — одна короткая строка, что делает программа.",
   game:
     "\n\nЗадача: игра. Верни один HTML-файл в блоке ```html (первая строка `<!-- game.html -->`). " +
@@ -695,4 +696,5 @@ export default {
     return json({ error: "Не найдено" }, 404, cors);
   }
 };
+
 
