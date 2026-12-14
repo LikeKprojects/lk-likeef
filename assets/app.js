@@ -2,7 +2,7 @@
   "use strict";
 
   var FALLBACK_API = "https://likeef-api.likeef.workers.dev";
-  var BUILDER_DEFAULT = "http://127.0.0.1:57321";
+  var BUILDER_DEFAULT = window.LIKEEF_HOST || "http://127.0.0.1:57321";
   var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-builder/releases/latest";
   var LS_CHATS = "likeef.chats.v2";
   var LS_SET = "likeef.settings.v2";
@@ -1680,6 +1680,7 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
 
 
 

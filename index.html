@@ -157,7 +157,7 @@
 
 <script src="assets/app.js?v=6"></script>
 <script>
-if ("serviceWorker" in navigator) {
+if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("sw.js").catch(function () {});
   });
@@ -165,6 +165,7 @@ if ("serviceWorker" in navigator) {
 </script>
 </body>
 </html>
+
 
 
 
