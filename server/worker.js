@@ -138,13 +138,32 @@ async function askPollinationsText(env, messages, opts) {
   return { text, provider: "pollinations:" + (data.model || env.POLLINATIONS_MODEL || "openai-fast") };
 }
 
+function aiText(result) {
+  if (!result) return "";
+  const choice = result.choices && result.choices[0];
+  const content = choice && choice.message && choice.message.content;
+
+  if (typeof content === "string" && content.trim()) return content;
+  if (Array.isArray(content)) {
+    const joined = content.map((p) => (p && (p.text || p.content)) || "").join("");
+    if (joined.trim()) return joined;
+  }
+  if (typeof result.response === "string" && result.response.trim()) return result.response;
+  if (result.response != null) {
+    try {
+      return JSON.stringify(result.response);
+    } catch (e) {
+      return "";
+    }
+  }
+  return "";
+}
+
 async function askWorkersAI(env, messages) {
   if (!env.AI) throw new Error("Workers AI не подключён");
   const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
   const result = await env.AI.run(model, { messages, max_tokens: 4096 });
-  const text =
-    (result && result.response) ||
-    (result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content);
+  const text = aiText(result);
   if (!text) throw new Error("пустой ответ Workers AI");
   return { text, provider: "cloudflare:" + model };
 }
@@ -510,10 +529,7 @@ async function enhancePrompt(env, prompt) {
     if (env.AI) {
       const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
       const result = await env.AI.run(model, { messages, max_tokens: 160 });
-      text =
-        (result && result.response) ||
-        (result && result.choices && result.choices[0] && result.choices[0].message && result.choices[0].message.content) ||
-        "";
+      text = aiText(result);
     }
   } catch (e) {
     text = "";

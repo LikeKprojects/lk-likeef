@@ -355,6 +355,15 @@
       v.controls = true;
       v.loop = true;
       v.playsInline = true;
+      v.addEventListener("loadedmetadata", function () {
+        if (v.duration === Infinity) {
+          v.currentTime = 1e101;
+          v.addEventListener("timeupdate", function fix() {
+            v.removeEventListener("timeupdate", fix);
+            v.currentTime = 0;
+          });
+        }
+      });
       box.appendChild(v);
 
       var bar = el("div", "genimg__bar");
@@ -620,10 +629,15 @@
       return { prompt: String(s.prompt).slice(0, 400), caption: String(s.caption || "").slice(0, 70) };
     });
     if (!list.length) {
-      list = [{
-        prompt: prompt + ", cinematic still, 35mm, dramatic light, high detail",
-        caption: String(prompt).slice(0, 55)
-      }];
+      var shots = [
+        ["wide establishing shot, cinematic, 35mm, dramatic light, high detail", String(prompt).slice(0, 55)],
+        ["medium shot, soft fog, golden hour, cinematic, high detail", ""],
+        ["close-up detail, shallow depth of field, warm light, cinematic", ""],
+        ["final wide shot, epic composition, sunset colors, high detail", ""]
+      ];
+      list = shots.map(function (s) {
+        return { prompt: prompt + ", " + s[0], caption: s[1] };
+      });
     }
     return list;
   }
@@ -700,46 +714,72 @@
     }
   }
 
-  function recordVideo(images, scenes) {
-    return new Promise(function (resolve, reject) {
-      var W = 1280, H = 720, fps = 30, secPerScene = 3;
-      var canvas = document.createElement("canvas");
-      canvas.width = W;
-      canvas.height = H;
-      var ctx = canvas.getContext("2d");
+  async function recordVideo(images, scenes) {
+    var W = 1280, H = 720, fps = 30, secPerScene = 2.6;
+    var canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    var ctx = canvas.getContext("2d");
 
-      if (!window.MediaRecorder) return reject(new Error("Браузер не умеет записывать видео"));
-      var mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].filter(function (m) {
-        try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; }
-      })[0];
-      if (!mime) return reject(new Error("Браузер не поддерживает запись видео"));
+    if (!window.MediaRecorder) throw new Error("Браузер не умеет записывать видео");
+    var mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].filter(function (m) {
+      try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; }
+    })[0];
+    if (!mime) throw new Error("Браузер не поддерживает запись видео");
 
-      var stream = canvas.captureStream(fps);
-      var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5000000 });
-      var chunks = [];
-      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-      rec.onerror = function (e) { reject((e && e.error) || new Error("Ошибка записи")); };
+    var stream = canvas.captureStream(fps);
+    var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5000000 });
+    var chunks = [];
+    rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+    var stopped = new Promise(function (resolve, reject) {
       rec.onstop = function () { resolve(new Blob(chunks, { type: mime })); };
+      rec.onerror = function (e) { reject((e && e.error) || new Error("Ошибка записи")); };
+    });
 
-      rec.start(200);
+    rec.start(250);
+    await new Promise(function (r) { setTimeout(r, 150); });
 
-      var framesPerScene = secPerScene * fps;
-      var total = images.length * framesPerScene;
-      var frame = 0;
-
-      function step() {
-        var scene = Math.min(images.length - 1, Math.floor(frame / framesPerScene));
-        var t = ((frame % framesPerScene) + 0) / framesPerScene;
-        drawFrame(ctx, images[scene], scenes[scene].caption, t, W, H);
-        frame++;
-        if (frame >= total) {
-          setTimeout(function () { rec.stop(); }, 150);
-          return;
+    var step = 1000 / fps;
+    for (var i = 0; i < images.length; i++) {
+      var start = performance.now();
+      var dur = secPerScene * 1000;
+      while (performance.now() - start < dur) {
+        if (controller && controller.signal.aborted) {
+          try { rec.stop(); } catch (e) {}
+          throw new DOMException("Отменено", "AbortError");
         }
-        setTimeout(step, 1000 / fps);
+        var t = Math.min(1, (performance.now() - start) / dur);
+        drawFrame(ctx, images[i], scenes[i].caption, t, W, H);
+        await new Promise(function (r) { setTimeout(r, step); });
       }
+      drawFrame(ctx, images[i], scenes[i].caption, 1, W, H);
+    }
 
-      setTimeout(step, 200);
+    await new Promise(function (r) { setTimeout(r, 150); });
+    rec.stop();
+
+    return await Promise.race([
+      stopped,
+      new Promise(function (_, reject) {
+        setTimeout(function () {
+          reject(new Error("Запись не завершилась. Соберите видео ещё раз, не сворачивая вкладку LikeEF."));
+        }, 20000);
+      })
+    ]);
+  }
+
+  function waitForVisible(timeoutMs) {
+    if (!document.hidden) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var done = function (value) {
+        document.removeEventListener("visibilitychange", onChange);
+        resolve(value);
+      };
+      var onChange = function () {
+        if (!document.hidden) done(true);
+      };
+      document.addEventListener("visibilitychange", onChange);
+      setTimeout(function () { done(!document.hidden); }, timeoutMs);
     });
   }
 
@@ -764,6 +804,10 @@
         images.push(await fetchBitmap(scenes[i].prompt, i));
       }
 
+      if (document.hidden) {
+        setStatus(aiIndex, "Откройте вкладку LikeEF, чтобы собрать видео");
+        await waitForVisible(30000);
+      }
       setStatus(aiIndex, "Собираю видео, не закрывайте вкладку");
       var blob = await recordVideo(images, scenes);
       var url = URL.createObjectURL(blob);
