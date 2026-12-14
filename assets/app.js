@@ -76,6 +76,7 @@
         createdAt: c.createdAt,
         messages: c.messages.map(function (m) {
           var copy = { role: m.role, content: m.content };
+          if (m.role === "tool") { copy.tname = m.tname || ""; return copy; }
           if (m.error) copy.error = m.error;
           if (m.image) copy.image = { prompt: m.image.prompt, data: m.image.data, seed: m.image.seed };
           if (m.video) copy.video = { name: m.video.name, scenes: m.video.scenes };
@@ -298,6 +299,17 @@
   }
 
   function messageNode(msg, index) {
+    if (msg.role === "tool") {
+      var tbox = el("div", "tool-msg");
+      tbox.setAttribute("data-index", String(index));
+      var okTool = true;
+      try { okTool = JSON.parse(msg.content).ok !== false; } catch (e) {}
+      tbox.appendChild(el("div", "tool-msg__head", (msg.tname || "инструмент") + (okTool ? " · выполнено" : " · ошибка")));
+      var tpre = el("pre", "tool-msg__body", String(msg.content || "").slice(0, 1200));
+      tbox.appendChild(tpre);
+      return tbox;
+    }
+
     var wrap = el("div", "msg msg--" + (msg.role === "user" ? "user" : "ai"));
     wrap.setAttribute("data-index", String(index));
 
@@ -463,11 +475,11 @@
     }
 
     if (b.state === "offline") {
-      box.appendChild(el("div", "build__title", "Сборка недоступна: LK Builder не запущен"));
+      box.appendChild(el("div", "build__title", "Компьютер недоступен: LK Agent не запущен"));
       var p1 = el("div", "build__meta");
-      p1.textContent = "Скачайте LK Builder, запустите LK-Builder.exe и нажмите «Собрать снова». Окно Builder можно свернуть.";
+      p1.textContent = "Скачайте LK Agent, запустите LK-Builder.exe и нажмите «Собрать снова». Окно Agent можно свернуть.";
       box.appendChild(p1);
-      var link = el("a", "btn btn--ghost", "Скачать LK Builder");
+      var link = el("a", "btn btn--ghost", "Скачать LK Agent");
       link.href = BUILDER_DOWNLOAD;
       link.target = "_blank";
       link.rel = "noopener";
@@ -589,7 +601,7 @@
       return;
     }
 
-    msg.build = { state: "running", text: "Проверяю LK Builder" };
+    msg.build = { state: "running", text: "Проверяю LK Agent" };
     refresh(aiIndex);
     saveChats();
 
@@ -653,6 +665,198 @@
     saveChats();
   }
 
+  /* ---------- агент ---------- */
+
+  var TOOLS_SAFE = { "fs.list": 1, "fs.read": 1, "http": 1, "search": 1, "sys": 1, "doc": 1 };
+  var autoApprove = {};
+
+  function parseToolCalls(text) {
+    var re = /```tool[^\n]*\n([\s\S]*?)(?:```|$)/g;
+    var out = [];
+    var m;
+    while ((m = re.exec(String(text || "")))) {
+      try {
+        var obj = JSON.parse(m[1].trim());
+        if (obj && obj.name) out.push({ name: String(obj.name), args: obj.args || {} });
+      } catch (e) {}
+    }
+    return out;
+  }
+
+  function toolArgsText(args) {
+    try { return JSON.stringify(args || {}, null, 2); } catch (e) { return String(args); }
+  }
+
+  function askToolPermission(chat, call) {
+    if (autoApprove[chat.id]) return Promise.resolve(true);
+    if (TOOLS_SAFE[call.name]) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var box = el("div", "tool-ask");
+      var title = el("div", "tool-ask__title", "Агент хочет выполнить: " + call.name);
+      var pre = el("pre", "tool-ask__args", toolArgsText(call.args));
+      var row = el("div", "tool-ask__row");
+      var label = el("label", "tool-ask__check");
+      var check = document.createElement("input");
+      check.type = "checkbox";
+      label.appendChild(check);
+      label.appendChild(document.createTextNode(" разрешать в этом чате"));
+      var ok = el("button", "btn btn--primary", "Разрешить");
+      ok.type = "button";
+      var no = el("button", "btn btn--ghost", "Отменить");
+      no.type = "button";
+      row.appendChild(ok);
+      row.appendChild(no);
+      row.appendChild(label);
+      box.appendChild(title);
+      box.appendChild(pre);
+      box.appendChild(row);
+      els.thread.appendChild(box);
+      scrollToBottom(true);
+
+      function finish(allow) {
+        if (allow && check.checked) autoApprove[chat.id] = true;
+        title.textContent = (allow ? "Разрешено: " : "Отменено: ") + call.name;
+        if (row.parentNode) row.remove();
+        resolve(allow);
+      }
+      ok.addEventListener("click", function () { finish(true); });
+      no.addEventListener("click", function () { finish(false); });
+    });
+  }
+
+  function agentEndpoint(name) {
+    return ({
+      "fs.list": "fs.list", "fs.read": "fs.read", "fs.write": "fs.write", "fs.delete": "fs.delete",
+      "fs.mkdir": "fs.mkdir", "shell": "shell", "http": "http", "search": "search", "download": "download",
+      "doc": "doc", "screen": "screen", "open": "open", "sys": "sys"
+    })[name] || null;
+  }
+
+  async function executeAgentTool(call) {
+    var ep = agentEndpoint(call.name);
+    if (!ep) return JSON.stringify({ ok: false, error: "Неизвестный инструмент: " + call.name });
+    try {
+      var res = await fetchBuilder("/agent/" + ep, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(call.args || {})
+      }, 180000);
+      var text = await res.text();
+      if (!res.ok) return JSON.stringify({ ok: false, error: "HTTP " + res.status + ": " + text.slice(0, 200) });
+      return text.slice(0, 6000);
+    } catch (e) {
+      return JSON.stringify({ ok: false, error: "LK Agent не отвечает. Запустите LK-Agent.exe (LK-Builder.exe) на компьютере." });
+    }
+  }
+
+  async function runAgentTurn(input, opts) {
+    opts = opts || {};
+    var depth = opts.depth || 0;
+    var chat = ensureChat();
+    var history = historyOf(chat);
+
+    if (opts.isTool) {
+      var idxT = pushMessage(chat, { role: "tool", content: input, tname: opts.tname || "инструмент" });
+      els.thread.appendChild(messageNode(chat.messages[idxT], idxT));
+    } else {
+      var idxU = pushMessage(chat, { role: "user", content: input });
+      els.thread.appendChild(messageNode(chat.messages[idxU], idxU));
+    }
+    setWelcome(false);
+
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Думаю и действую" });
+    var node = messageNode(chat.messages[aiIndex], aiIndex);
+    els.thread.appendChild(node);
+    scrollToBottom(true);
+    if (depth === 0) startBusy();
+
+    var prompt = opts.isTool ? ("Результат инструмента " + (opts.tname || "") + ":\n" + input) : input;
+    var acc = "";
+    var started = false;
+    var bubble = node.querySelector(".msg__bubble");
+    var lastPaint = 0, timer = null;
+
+    function paint() {
+      var now = Date.now();
+      if (now - lastPaint < 70) {
+        if (timer) return;
+        timer = setTimeout(function () { timer = null; paint(); }, 70);
+        return;
+      }
+      lastPaint = now;
+      if (!started) { bubble.innerHTML = ""; started = true; }
+      renderMarkdownInto(bubble, acc);
+      bubble.classList.add("cursor");
+      scrollToBottom();
+    }
+
+    var recurse = false;
+    try {
+      var res = await fetchRetry(api() + "/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: prompt, history: history, mode: "agent", lang: "auto" }),
+        signal: controller ? controller.signal : undefined
+      });
+
+      if (!res.ok) {
+        var detail = "";
+        try { detail = (await res.json()).error || ""; } catch (e) {}
+        throw new Error(detail || ("Сервер ответил " + res.status));
+      }
+
+      var reader = res.body.getReader();
+      var dec = new TextDecoder();
+      while (true) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        acc += dec.decode(chunk.value, { stream: true });
+        paint();
+      }
+      acc += dec.decode();
+      paint();
+      bubble.classList.remove("cursor");
+
+      var msg = chat.messages[aiIndex];
+      msg.pending = false;
+      msg.content = acc.trim() || "…";
+      saveChats();
+      refresh(aiIndex);
+
+      var calls = parseToolCalls(acc);
+      if (calls.length && depth < 10) {
+        var parts = [];
+        var names = [];
+        for (var ci = 0; ci < calls.length; ci++) {
+          var allow = await askToolPermission(chat, calls[ci]);
+          var one = allow
+            ? await executeAgentTool(calls[ci])
+            : JSON.stringify({ ok: false, error: "Пользователь отменил действие." });
+          parts.push("[" + calls[ci].name + "] " + one);
+          names.push(calls[ci].name);
+        }
+        recurse = true;
+        await runAgentTurn(parts.join("\n"), { isTool: true, tname: names.join(", "), depth: depth + 1 });
+        return;
+      }
+    } catch (e) {
+      bubble.classList.remove("cursor");
+      var m = chat.messages[aiIndex];
+      m.pending = false;
+      if (e && e.name === "AbortError") {
+        m.content = acc.trim();
+        if (!m.content) m.error = "Остановлено.";
+      } else {
+        m.error = friendlyError(e);
+      }
+      saveChats();
+      refresh(aiIndex);
+    } finally {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (!recurse) endBusy();
+    }
+  }
+
   function renderThread() {
     var chat = getChat();
     els.thread.innerHTML = "";
@@ -703,9 +907,14 @@
 
   function historyOf(chat) {
     return chat.messages
-      .filter(function (m) { return (m.role === "user" || m.role === "assistant") && m.content && !m.error; })
+      .filter(function (m) { return (m.role === "user" || m.role === "assistant" || m.role === "tool") && m.content && !m.error; })
       .slice(-MAX_CONTEXT)
-      .map(function (m) { return { role: m.role, content: m.content }; });
+      .map(function (m) {
+        if (m.role === "tool") {
+          return { role: "user", content: "Результат инструмента " + (m.tname || "") + ":\n" + String(m.content).slice(0, 3000) };
+        }
+        return { role: m.role, content: m.content };
+      });
   }
 
   async function runChat(text, chatMode, lang) {
@@ -1122,6 +1331,7 @@
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
+    if (m === "agent") return runAgentTurn(text, { depth: 0 });
     return runChat(text, m, settings.lang || "auto");
   }
 
@@ -1279,6 +1489,7 @@
       game: "Какую игру сделать?",
       file: "Какой файл создать?",
       video: "О чём видео?",
+      agent: "Что сделать на компьютере?",
       exe: "Опишите программу, которую собрать в EXE…"
     };
     els.input.placeholder = ph[mode] || "Напишите запрос…";
@@ -1411,10 +1622,10 @@
     $("#builder-status").textContent = "";
     $("#builder-info").textContent = "";
     fetchBuilder("/health", {}, 2500).then(function (r) { return r.json(); }).then(function (d) {
-      $("#builder-info").textContent = "Builder " + (d.version || "") + ": .NET " + (d.dotnet || "—") +
+      $("#builder-info").textContent = "LK Agent " + (d.version || "") + ": .NET " + (d.dotnet || "—") +
         " · Python " + (d.python || "—") + " · Java " + (d.java || "—");
     }).catch(function () {
-      $("#builder-info").textContent = "LK Builder не запущен — сборка EXE будет недоступна.";
+      $("#builder-info").textContent = "LK Agent не запущен — команды на компьютере и сборка EXE будут недоступны.";
     });
     dlg.showModal();
   });
@@ -1424,13 +1635,13 @@
     saveSettings();
     $("#builder-status").textContent = "Проверяю…";
     fetchBuilder("/health", {}, 3000).then(function (r) { return r.json(); }).then(function (d) {
-      $("#builder-status").textContent = "Builder " + (d.version || "") + " на связи";
+      $("#builder-status").textContent = "LK Agent " + (d.version || "") + " на связи";
       $("#builder-info").textContent = "Доступно: .NET " + (d.dotnet || "—") +
         " · Python " + (d.python || "—") +
         " · PyInstaller " + (d.pyinstaller || "—") +
         " · Java " + (d.java || "—");
     }).catch(function () {
-      $("#builder-status").textContent = "Builder не запущен";
+      $("#builder-status").textContent = "LK Agent не запущен";
     });
   });
 
@@ -1469,6 +1680,12 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
+
+
+
+
 
 
 

@@ -721,3 +721,56 @@ a { color: #b7a6ff; }
   cursor: pointer;
   outline: 0;
 }
+
+/* ---------- агент ---------- */
+
+.tool-msg {
+  width: min(800px, 100%);
+  margin: 0 auto 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #151126;
+}
+.tool-msg__head {
+  font-size: 12.5px;
+  color: #b7a6ff;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.tool-msg__body {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  color: #c9c0e8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-ask {
+  width: min(800px, 100%);
+  margin: 0 auto 16px;
+  padding: 12px 14px;
+  border: 1px solid #5a4aa8;
+  border-radius: 12px;
+  background: #1a1533;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tool-ask__title { font-weight: 600; color: #dcd3ff; font-size: 14px; }
+.tool-ask__args {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 8px;
+  background: #0e0b1c;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+  color: #c9c0e8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.tool-ask__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tool-ask__check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }

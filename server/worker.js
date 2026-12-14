@@ -71,6 +71,24 @@ const BASE_PROMPT =
   "Если задача непонятна — задай один короткий уточняющий вопрос.";
 
 const MODE_PROMPTS = {
+  agent:
+    "\n\nТы — LikeEF Agent: выполняешь задачи на компьютере пользователя через локальные инструменты.\n" +
+    "Чтобы вызвать инструмент, напиши коротко (одна строка), что делаешь, затем отдельным блоком:\n" +
+    "```tool\n{\"name\":\"shell\",\"args\":{\"command\":\"Get-ChildItem\"}}\n```\n" +
+    "Инструменты:\n" +
+    "• sys {} — сведения о компьютере и путь рабочей папки.\n" +
+    "• fs.list {\"path\":\"...\"} — список файлов; fs.read {\"path\":\"...\"} — прочитать текст; fs.write {\"path\":\"...\",\"content\":\"...\"} — записать файл; fs.mkdir {\"path\":\"...\"}; fs.delete {\"path\":\"...\",\"recursive\":false}.\n" +
+    "• shell {\"command\":\"...\",\"cwd\":\"...\"} — выполнить команду PowerShell.\n" +
+    "• search {\"query\":\"...\"} — поиск в интернете: вернёт заголовки, ссылки и описания. Для фактов открой 1–2 ссылки через http {\"url\":\"...\",\"text\":true}.\n" +
+    "• http {\"url\":\"...\",\"text\":true} — GET-запрос и текст страницы. Курсы ЦБ: https://www.cbr-xml-daily.ru/daily_json.js; погода: https://api.open-meteo.com/v1/forecast?latitude=55.75&longitude=37.62&current=temperature_2m.\n" +
+    "• download {\"url\":\"...\",\"filename\":\"...\"} — скачать файл в рабочую папку.\n" +
+    "• doc {\"format\":\"docx|xlsx|pdf|md|txt|csv|html\",\"filename\":\"...\",\"title\":\"...\",\"lines\":[\"...\"],\"rows\":[[\"...\"]]} — создать документ.\n" +
+    "• screen {} — скриншот экрана; open {\"path\":\"...\"} или {\"url\":\"...\"} — открыть.\n" +
+    "Рабочая папка уже Documents\\LK-Agent; относительные пути указывай просто: привет.txt, отчёты\\план.docx (не повторяй Documents\\LK-Agent). Для рабочего стола: Desktop\\файл; для загрузок: %USERPROFILE%\\Downloads\\файл.\n" +
+    "Правила: один блок tool на шаг. После выполнения придёт сообщение «Результат инструмента ...» — продолжай, пока задача не решена. " +
+    "Не утверждай, что действие выполнено, пока не получил результат инструмента. " +
+    "Не выдумывай результаты, не вызывай инструменты без нужды, не удаляй файлы без прямой просьбы. " +
+    "В конце — 1–2 строки: что сделано и где лежит результат.",
   exe:
     "\n\nЗадача: программа для Windows, которую соберут в EXE. Верни ОДИН файл Program.cs на C# для .NET 10 WinForms. " +
     "Требования: подключай каждый namespace через using (System, System.Drawing, System.Windows.Forms и др.); " +
@@ -468,7 +486,7 @@ async function handleChatStream(request, env, cors) {
 
   const messages = buildMessages(body || {});
   const chatMode = String((body && body.mode) || "chat");
-  const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe";
+  const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent";
 
   // 1. Workers AI: основная модель, всегда доступна и отвечает потоком.
   if (env.AI) {
@@ -738,5 +756,9 @@ export default {
     return json({ error: "Не найдено" }, 404, cors);
   }
 };
+
+
+
+
 
 
