@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   "use strict";
 
   var FALLBACK_API = "https://likeef-api.likeef.workers.dev";
@@ -109,6 +109,21 @@
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  async function fetchRetry(url, opts, tries) {
+    tries = tries || 2;
+    var lastErr = null;
+    for (var i = 0; i < tries; i++) {
+      try {
+        return await fetch(url, opts);
+      } catch (e) {
+        if (e && e.name === "AbortError") throw e;
+        lastErr = e;
+        if (i < tries - 1) await new Promise(function (r) { setTimeout(r, 900); });
+      }
+    }
+    throw lastErr;
   }
 
   function getChat() {
@@ -474,7 +489,7 @@
     }
 
     try {
-      var res = await fetch(api() + "/api/chat/stream", {
+      var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: text, history: history, mode: chatMode }),
@@ -565,7 +580,7 @@
       var seed = Math.floor(Math.random() * 1e9);
       var url = api() + "/api/image?prompt=" + encodeURIComponent(prompt) +
         "&w=1024&h=1024&seed=" + seed + "&enhance=1";
-      var res = await fetch(url, { signal: controller.signal });
+      var res = await fetchRetry(url, { signal: controller.signal });
       if (!res.ok) {
         var e2 = "";
         try { e2 = (await res.json()).error || ""; } catch (e) {}
@@ -608,7 +623,7 @@
   /* ---------- видео ---------- */
 
   async function planScenes(prompt) {
-    var res = await fetch(api() + "/api/chat", {
+    var res = await fetchRetry(api() + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: prompt, mode: "video", history: [] }),
@@ -645,7 +660,7 @@
   async function fetchBitmap(prompt, index) {
     var url = api() + "/api/image?prompt=" + encodeURIComponent(prompt) +
       "&w=1280&h=720&seed=" + (1000 + index * 77);
-    var res = await fetch(url, { signal: controller.signal });
+    var res = await fetchRetry(url, { signal: controller.signal });
     if (!res.ok) throw new Error("Кадр " + (index + 1) + " не сгенерировался");
     var blob = await res.blob();
     if (typeof createImageBitmap === "function") {
@@ -1035,7 +1050,7 @@
   }
 
   function checkApi() {
-    return fetch(api() + "/api/health")
+    return fetchRetry(api() + "/api/health")
       .then(function (r) { return r.json(); })
       .then(function (d) {
         setConn(true, prettyModel(d.model));
@@ -1150,3 +1165,4 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
