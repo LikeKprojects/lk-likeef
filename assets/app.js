@@ -176,7 +176,9 @@
   }
 
   function guessFileName(lang, code) {
-    var first = String(code || "").split("\n")[0].trim();
+    var lines = String(code || "").split("\n");
+    var first = "";
+    for (var li = 0; li < lines.length; li++) { if (lines[li].trim()) { first = lines[li].trim(); break; } }
     var m = first.match(/^(?:\/\/|#|<!--|\/\*|--)\s*([\w.\- ]+\.[A-Za-z0-9]{1,5})/);
     if (m) return m[1].trim();
     m = String(code || "").match(/\bfile(?:name)?\s*[:=]\s*([\w.\-]+\.[A-Za-z0-9]{1,5})/i);
@@ -431,9 +433,13 @@
 
     if (b.state === "done") {
       box.appendChild(el("div", "build__title", "Готово: " + (b.name || "программа")));
-      if (b.size) box.appendChild(el("div", "build__meta", (b.size / 1024 / 1024).toFixed(1) + " МБ" + (b.note ? " · " + b.note : "")));
+      if (b.size) {
+        var sz = b.size < 1048576 ? Math.max(1, Math.round(b.size / 1024)) + " КБ" : (b.size / 1048576).toFixed(1) + " МБ";
+        box.appendChild(el("div", "build__meta", sz + (b.note ? " · " + b.note : "")));
+      }
       if (b.url) {
-        var dl = el("button", "btn btn--primary", "Скачать EXE");
+        var isJar = /\.jar$/i.test(b.name || "");
+        var dl = el("button", "btn btn--primary", isJar ? "Скачать JAR" : "Скачать EXE");
         dl.type = "button";
         dl.addEventListener("click", function () {
           var a = document.createElement("a");
@@ -1463,6 +1469,7 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
 
 
 
