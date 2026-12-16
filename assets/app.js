@@ -41,7 +41,9 @@
     artifactTitle: $("#artifact-title"),
     artifactTabs: $("#artifact-tabs"),
     sidebar: $("#sidebar"),
-    lang: $("#lang")
+    lang: $("#lang"),
+    composerTop: $("#composer-top"),
+    advToggle: $("#adv-toggle")
   };
 
   /* ---------- хранилище ---------- */
@@ -49,9 +51,9 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto" };
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto" };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false };
     }
   }
 
@@ -180,7 +182,7 @@
     var lines = String(code || "").split("\n");
     var first = "";
     for (var li = 0; li < lines.length; li++) { if (lines[li].trim()) { first = lines[li].trim(); break; } }
-    var m = first.match(/^(?:\/\/|#|<!--|\/\*|--)\s*([\w.\- ]+\.[A-Za-z0-9]{1,5})/);
+    var m = first.match(/^(?:\/\/|#|<!--|\/\*|--|::|'|REM\s|rem\s)\s*([\w.\- ]+\.[A-Za-z0-9]{1,5})/);
     if (m) return m[1].trim();
     m = String(code || "").match(/\bfile(?:name)?\s*[:=]\s*([\w.\-]+\.[A-Za-z0-9]{1,5})/i);
     if (m) return m[1];
@@ -450,8 +452,9 @@
         box.appendChild(el("div", "build__meta", sz + (b.note ? " · " + b.note : "")));
       }
       if (b.url) {
-        var isJar = /\.jar$/i.test(b.name || "");
-        var dl = el("button", "btn btn--primary", isJar ? "Скачать JAR" : "Скачать EXE");
+        var nm = b.name || "";
+        var label = /\.apk$/i.test(nm) ? "Скачать APK" : (/\.jar$/i.test(nm) ? "Скачать JAR" : (/\.zip$/i.test(nm) ? "Скачать ZIP" : (/\.(bat|cmd|ps1|py|js|vbs|sh)$/i.test(nm) ? "Скачать файл" : "Скачать EXE")));
+        var dl = el("button", "btn btn--primary", label);
         dl.type = "button";
         dl.addEventListener("click", function () {
           var a = document.createElement("a");
@@ -531,17 +534,19 @@
     return {
       csharp: ["csharp", "cs", "c#", "dotnet"],
       python: ["python", "py"],
-      java: ["java"]
+      java: ["java"],
+      apk: ["java"]
     }[lang] || null;
   }
 
   function langLabel(lang) {
-    return { csharp: "C#", python: "Python", java: "Java", html: "HTML", cpp: "C++" }[lang] || lang;
+    return { csharp: "C#", python: "Python", java: "Java", apk: "Java (Android)", html: "HTML", cpp: "C++" }[lang] || lang;
   }
 
   function guessProgramName(code, lang) {
     var text = String(code || "");
     var first = text.split("\n")[0];
+    if (lang === "apk") return "App";
     if (lang === "java") {
       var jm = text.match(/public\s+(?:final\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/) || text.match(/class\s+([A-Za-z_][A-Za-z0-9_]*)/);
       if (jm) return jm[1];
@@ -563,7 +568,8 @@
     var spec = {
       csharp: "Исправь код и верни полный компилируемый файл Program.cs на C# (WinForms, .NET 10)",
       python: "Исправь код и верни полный рабочий файл .py на Python 3 (tkinter, только стандартная библиотека)",
-      java: "Исправь код и верни полный файл .java (один public class с main, Swing, только JDK)"
+      java: "Исправь код и верни полный файл .java (один public class с main, Swing, только JDK)",
+      apk: "Исправь код и верни полный файл MainActivity.java для Android (package com.lk.app; public class MainActivity extends android.app.Activity; только android.* и java.*, без androidx, без XML и R.*)"
     }[lang] || "Исправь код и верни полный файл";
     var fence = lang === "csharp" ? "csharp" : (lang === "python" ? "python" : "java");
     var prompt = "Сборка программы не удалась. " + spec + " в одном блоке ```" + fence + ". Только код, без пояснений.\n\n" +
@@ -615,7 +621,7 @@
       return;
     }
 
-    msg.build = { state: "running", text: lang === "python" ? "Собираю EXE через PyInstaller (15–60 секунд)" : (lang === "java" ? "Компилирую Java (2–10 секунд)" : "Компилирую EXE (6–30 секунд)") };
+    msg.build = { state: "running", text: lang === "apk" ? "Собираю APK (Android SDK, 5–20 секунд)" : (lang === "python" ? "Собираю EXE через PyInstaller (15–60 секунд)" : (lang === "java" ? "Компилирую Java (2–10 секунд)" : "Компилирую EXE (6–30 секунд)")) };
     refresh(aiIndex);
 
     try {
@@ -660,6 +666,134 @@
       };
     } catch (e) {
       msg.build = { state: "error", text: friendlyError(e), code: code, lang: lang };
+    }
+    refresh(aiIndex);
+    saveChats();
+  }
+
+  /* ---------- скрипты, датапаки, APK ---------- */
+
+  function extractFirstCode(text) {
+    var re = /```([\w+-]*)\n([\s\S]*?)(?:```|$)/g;
+    var m = re.exec(String(text || ""));
+    if (!m) return null;
+    return { lang: (m[1] || "").toLowerCase(), code: m[2].replace(/\s+$/, "") };
+  }
+
+  function parseDatapackFiles(text) {
+    var re = /```([\w+-]*)\n([\s\S]*?)(?:```|$)/g;
+    var m, out = [];
+    while ((m = re.exec(String(text || "")))) {
+      var lines = m[2].split("\n");
+      var first = (lines[0] || "").trim();
+      var pm = first.match(/^(?:#|\/\/|;|--|<!--|::)\s*(?:path:\s*)?([\w./\\-]+\.(?:json|mcfunction|mcmeta|txt))(?:\s*-->)?$/i);
+      if (!pm) continue;
+      var p = pm[1].replace(/\\/g, "/").replace(/^\/+/, "");
+      if (p.indexOf("..") !== -1) continue;
+      out.push({ path: p, content: lines.slice(1).join("\n").replace(/\s+$/, "") });
+    }
+    return out;
+  }
+
+  var aliveCache = { at: 0, ok: false };
+  async function builderAlive() {
+    if (Date.now() - aliveCache.at < 4000) return aliveCache.ok;
+    try {
+      var r = await fetchBuilder("/health", {}, 1500);
+      aliveCache = { at: Date.now(), ok: !!r.ok };
+    } catch (e) {
+      aliveCache = { at: Date.now(), ok: false };
+    }
+    return aliveCache.ok;
+  }
+
+  function base64ToBlob(b64, mime) {
+    var bin = atob(b64);
+    var arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return new Blob([arr], { type: mime || "application/octet-stream" });
+  }
+
+  async function finishScript(chat, aiIndex) {
+    var msg = chat.messages[aiIndex];
+    if (!msg) return;
+    var block = extractFirstCode(msg.content);
+    if (!block) return;
+    var name = guessFileName(block.lang, block.code);
+    var blob = new Blob([block.code], { type: "text/plain;charset=utf-8" });
+    msg.build = { state: "running", text: "Сохраняю скрипт" };
+    refresh(aiIndex);
+
+    var savedPath = "";
+    try {
+      if (await builderAlive()) {
+        var res = await fetchBuilder("/agent/fs.write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: "Desktop\\" + name, content: block.code })
+        }, 30000);
+        var data = await res.json();
+        if (data && data.ok) savedPath = data.path;
+      }
+    } catch (e) {}
+
+    msg.build = {
+      state: "done",
+      url: URL.createObjectURL(blob),
+      name: name,
+      size: blob.size,
+      note: savedPath ? ("Сохранено на рабочий стол: " + savedPath) : "LK Agent не запущен — скачайте файл кнопкой"
+    };
+    refresh(aiIndex);
+    saveChats();
+  }
+
+  async function finishDatapack(chat, aiIndex) {
+    var msg = chat.messages[aiIndex];
+    if (!msg) return;
+    var files = parseDatapackFiles(msg.content);
+    if (!files.length) return;
+    msg.build = { state: "running", text: "Сохраняю файлы датапака" };
+    refresh(aiIndex);
+
+    try {
+      if (!(await builderAlive())) {
+        msg.build = { state: "offline" };
+        refresh(aiIndex);
+        return;
+      }
+      var base = "Minecraft\\datapack-" + Date.now().toString(36);
+      for (var i = 0; i < files.length; i++) {
+        await fetchBuilder("/agent/fs.write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: base + "\\" + files[i].path, content: files[i].content })
+        }, 30000);
+      }
+      var zipRes = await (await fetchBuilder("/agent/zip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: base })
+      }, 30000)).json();
+      var zipPath = zipRes && zipRes.ok ? zipRes.path : "";
+      var blob = null;
+      if (zipPath) {
+        var b64 = await (await fetchBuilder("/agent/readb64", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: zipPath })
+        }, 30000)).json();
+        if (b64 && b64.ok) blob = base64ToBlob(b64.b64, "application/zip");
+      }
+      msg.build = {
+        state: "done",
+        url: blob ? URL.createObjectURL(blob) : "",
+        name: zipPath ? zipPath.split("\\").pop() : "datapack.zip",
+        size: blob ? blob.size : 0,
+        note: "Датапак: положите ZIP в .minecraft\\saves\\<мир>\\datapacks"
+      };
+    } catch (e) {
+      msg.build = { state: "error", text: friendlyError(e) };
     }
     refresh(aiIndex);
     saveChats();
@@ -983,6 +1117,9 @@
       saveChats();
       refresh(aiIndex);
       if (chatMode === "exe") await buildExe(chat, aiIndex);
+      else if (chatMode === "apk") await buildExe(chat, aiIndex, undefined, 0, "apk");
+      else if (chatMode === "script") await finishScript(chat, aiIndex);
+      else if (chatMode === "datapack") await finishDatapack(chat, aiIndex);
     } catch (e) {
       bubble.classList.remove("cursor");
       var m = chat.messages[aiIndex];
@@ -1310,15 +1447,30 @@
 
   /* ---------- отправка ---------- */
 
-  function detectMode(text) {
-    if (mode !== "chat") return mode;
+  function autoRoute(text) {
     var t = String(text).toLowerCase();
+    if (/(нарисуй|нарисуйте|нарису|сгенерируй.*(картин|изображен)|картинк[ауеи]|изображени[ея]|постер|иллюстраци[юя])/.test(t) &&
+        !/(файл|документ|exe|apk|программ|сайт|страниц)/.test(t)) return "image";
+    if (/(?:^|[^а-яё])(apk|апк)(?:[^а-яё]|$)|\.apk|андроид/.test(t)) return "apk";
+    if (/(майнкрафт|minecraft|датапак|datapack|(?:^|[^а-яё])мод(ы|ов|ом|а)?(?:[^а-яё]|$))/.test(t)) return "datapack";
+    if (/(?:^|[^а-яё])(батник|bat|cmd|ps1|vbs|скрипт)(?:[^а-яё]|$)|\.bat|\.cmd|\.ps1|\.vbs/.test(t) && !/(exe|apk)/.test(t)) return "script";
+    if (/(?:^|[^а-яё])(exe|\.exe)|собери\s+.*(exe|программу|приложение)|собрать\s+.*exe|скомпилир/.test(t)) return "exe";
     if (/(?:^|[^а-яё])(игр[ауы]|игру|игре|игрой|играть)/.test(t)) return "game";
     if (/(?:^|[^а-яё])(видео|ролик|клип)/.test(t) || /анимаци[юя]/.test(t)) return "video";
-    if (/(нарисуй|нарисуйте|нарису|сгенерируй.*(картин|изображен)|картинк[ауеи]|изображени[ея]|постер|иллюстраци[юя])/.test(t)) return "image";
-    if (/(?:^|[^а-яё])(exe|\.exe)|собери\s+(её|ее|это|программу|приложение)|собрать\s+.*exe|скомпилир/.test(t)) return "exe";
     if (/(создай файл|сделай файл|файл с|файл:|сгенерируй файл)/.test(t)) return "file";
+    if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|найди в интернете|поищи в интернете|посмотри в интернете|узнай|курс|погод|новост|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани)/.test(t)) return "agent";
     return "chat";
+  }
+
+  async function ensureAgentAndRun(text) {
+    if (await builderAlive()) return runAgentTurn(text, { depth: 0 });
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+    var idx = pushMessage(chat, { role: "assistant", content: "", error: "Для действий на компьютере нужен LK Agent — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe. Скачать: " + BUILDER_DOWNLOAD });
+    els.thread.appendChild(messageNode(chat.messages[idx], idx));
+    setWelcome(false);
+    scrollToBottom(true);
   }
 
   function send(text, force) {
@@ -1327,12 +1479,12 @@
 
     els.input.value = "";
     autoGrow();
-    var m = force ? "chat" : detectMode(text);
+    var m = force ? "chat" : ((settings.advanced && mode !== "chat") ? mode : autoRoute(text));
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
-    if (m === "agent") return runAgentTurn(text, { depth: 0 });
-    return runChat(text, m, settings.lang || "auto");
+    if (m === "agent") return ensureAgentAndRun(text);
+    return runChat(text, m, settings.advanced ? (settings.lang || "auto") : "auto");
   }
 
   function startBusy() {
@@ -1537,6 +1689,21 @@
     saveSettings();
   });
 
+  function applyAdvanced() {
+    els.composerTop.hidden = !settings.advanced;
+    if (els.advToggle) els.advToggle.checked = !!settings.advanced;
+    if (!settings.advanced && mode !== "chat") setMode("chat");
+  }
+
+  if (els.advToggle) {
+    els.advToggle.addEventListener("change", function () {
+      settings.advanced = els.advToggle.checked;
+      saveSettings();
+      applyAdvanced();
+    });
+  }
+  applyAdvanced();
+
   els.input.addEventListener("input", autoGrow);
 
   els.input.addEventListener("keydown", function (e) {
@@ -1618,6 +1785,7 @@
   $("#settings-open").addEventListener("click", function () {
     $("#api-url").value = api();
     $("#api-status").textContent = "";
+    if ($("#adv-toggle")) $("#adv-toggle").checked = !!settings.advanced;
     $("#builder-url").value = builderUrl();
     $("#builder-status").textContent = "";
     $("#builder-info").textContent = "";
@@ -1680,6 +1848,8 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
 
 
 

@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=6">
+<link rel="stylesheet" href="assets/style.css?v=7">
 </head>
 <body>
 
@@ -65,7 +65,7 @@
     </div>
 
     <div class="composer-wrap">
-      <div class="composer-top">
+      <div class="composer-top" id="composer-top" hidden>
         <div class="modes" id="modes">
           <button class="mode is-active" data-mode="chat" type="button">Авто</button>
           <button class="mode" data-mode="image" type="button">Картинка</button>
@@ -136,6 +136,11 @@
       <span class="dialog__status" id="builder-status"></span>
     </div>
 
+    <label class="tool-ask__check">
+      <input type="checkbox" id="adv-toggle">
+      <span>Расширенный доступ: показывать выбор режимов и языка вручную</span>
+    </label>
+
     <div class="dialog__sep"></div>
 
     <div class="dialog__row">
@@ -155,7 +160,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=6"></script>
+<script src="assets/app.js?v=7"></script>
 <script>
 if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -165,6 +170,7 @@ if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
 </script>
 </body>
 </html>
+
 
 
 

@@ -113,6 +113,20 @@ const MODE_PROMPTS = {
     "\n\nЗадача: раскадровка для видео. Разбей идею на 5 кадров. Верни ТОЛЬКО JSON-массив без markdown и пояснений: " +
     '[{"prompt":"english prompt for image generation","caption":"русская подпись до 55 символов"}, ...] ' +
     "Промпты — кинематографичные, одинаковый стиль и персонажи во всех кадрах.",
+  apk:
+    "\n\nЗадача: Android-приложение, которое соберут в APK. Верни ОДИН файл MainActivity.java в блоке ```java. " +
+    "Обязательно: `package com.lk.app;` и `public class MainActivity extends android.app.Activity` с методом `protected void onCreate(Bundle savedInstanceState)`. " +
+    "Интерфейс строй ТОЛЬКО кодом (LinearLayout, TextView, Button, EditText и т.п.), без XML-разметки, без R.*, без androidx, без внешних библиотек — только android.* и java.*. " +
+    "minSdk 24, targetSdk 34. Первая строка блока — `// MainActivity.java`. После блока — одна короткая строка, что делает приложение.",
+  script:
+    "\n\nЗадача: готовый скрипт. Верни ОДИН файл в одном блоке кода, первая строка блока — имя файла комментарием. " +
+    "Батник: ```bat и первая строка `:: name.bat`. PowerShell: ```powershell и `# name.ps1`. Python: ```python и `# name.py`. " +
+    "JS: ```javascript и `// name.js`. VBS: ```vbscript и `' name.vbs`. Только код, без пояснений до/после (кроме одной строки).",
+  datapack:
+    "\n\nЗадача: датапак Minecraft 1.21. Верни каждый файл отдельным блоком кода; первая строка каждого блока — комментарий с путём файла относительно корня датапака (мы её уберём): " +
+    "`# pack.mcmeta`, `# data/lk/function/hello.mcfunction`, `# data/minecraft/tags/function/load.json`. " +
+    "Для 1.21: pack.mcmeta = {\"pack\":{\"pack_format\":48,\"description\":\"...\"}}, функции лежат в data/<ns>/function/*.mcfunction, теги — в data/minecraft/tags/function/. " +
+    "Если просят другую версию — используй её pack_format и путь functions вместо function. Никаких пояснений внутри файлов, кроме комментариев.",
   short:
     "\n\nОтвечай максимально кратко: одна-две фразы, без списков."
 };
@@ -486,7 +500,7 @@ async function handleChatStream(request, env, cors) {
 
   const messages = buildMessages(body || {});
   const chatMode = String((body && body.mode) || "chat");
-  const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent";
+  const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
 
   // 1. Workers AI: основная модель, всегда доступна и отвечает потоком.
   if (env.AI) {
@@ -756,6 +770,8 @@ export default {
     return json({ error: "Не найдено" }, 404, cors);
   }
 };
+
+
 
 
 

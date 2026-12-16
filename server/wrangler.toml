@@ -10,7 +10,7 @@ binding = "AI"
 # РћС‚РєСѓРґР° СЂР°Р·СЂРµС€РµРЅС‹ Р·Р°РїСЂРѕСЃС‹. Р§РµСЂРµР· Р·Р°РїСЏС‚СѓСЋ, РјРѕР¶РЅРѕ РЅРµСЃРєРѕР»СЊРєРѕ.
 ALLOWED_ORIGINS = "https://likekprojects.github.io"
 # РЎРєРѕР»СЊРєРѕ Р·Р°РїСЂРѕСЃРѕРІ РІ С‡Р°СЃ СЃ РѕРґРЅРѕРіРѕ IP.
-RATE_LIMIT_PER_HOUR = "100"
+RATE_LIMIT_PER_HOUR = "300"
 # РџРѕСЂСЏРґРѕРє РїСЂРѕРІР°Р№РґРµСЂРѕРІ: gemini (РєР»СЋС‡), openrouter, pollinations, cloudflare, groq, gigachat
 PROVIDER_ORDER = "cloudflare,pollinations,gemini,groq,openrouter,gigachat"
 # РњРѕРґРµР»СЊ Gemini
@@ -31,5 +31,6 @@ id = "75ea44da11304581b1a73ec169a59e30"
 #   npx wrangler secret put GEMINI_API_KEY
 #   npx wrangler secret put GIGACHAT_AUTH_KEY     (СЃС‚СЂРѕРєР° Authorization РёР· РєР°Р±РёРЅРµС‚Р° РЎР±РµСЂР°)
 #   npx wrangler secret put OPENROUTER_API_KEY
+
 
 
