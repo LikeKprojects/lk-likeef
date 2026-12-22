@@ -6,7 +6,7 @@
   var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-builder/releases/latest";
   var LS_CHATS = "likeef.chats.v2";
   var LS_SET = "likeef.settings.v2";
-  var MAX_CONTEXT = 12;
+  var MAX_CONTEXT = 20;
 
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var el = function (tag, cls, text) {
@@ -23,6 +23,7 @@
   var busy = false;
   var controller = null;
   var artifact = { code: "", name: "артефакт", tab: "preview" };
+  var pendingImage = null;
 
   var els = {
     thread: $("#thread"),
@@ -44,7 +45,10 @@
     lang: $("#lang"),
     composerTop: $("#composer-top"),
     advToggle: $("#adv-toggle"),
-    autoToggle: $("#auto-toggle")
+    autoToggle: $("#auto-toggle"),
+    attachBtn: $("#attach-btn"),
+    attachInput: $("#attach-input"),
+    attachPreview: $("#attach-preview")
   };
 
   /* ---------- хранилище ---------- */
@@ -55,9 +59,13 @@
       var voice = raw.voice || "auto";
       if (/^ru_RU-irina-/i.test(voice)) voice = "silero-baya";
       else if (/^ru_RU-(dmitri|denis|ruslan)-/i.test(voice)) voice = "silero-aidar";
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: voice };
+      return {
+        apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto",
+        advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: voice,
+        memory: String(raw.memory || ""), web: raw.web !== false
+      };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false, voice: "auto" };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false, voice: "auto", memory: "", web: true };
     }
   }
 
@@ -331,7 +339,14 @@
     wrap.appendChild(bubble);
 
     if (msg.role === "user") {
-      bubble.textContent = msg.content;
+      if (msg.userImage) {
+        var uimg = document.createElement("img");
+        uimg.className = "msg__userimg";
+        uimg.src = msg.userImage;
+        uimg.alt = "изображение";
+        bubble.appendChild(uimg);
+      }
+      if (msg.content) bubble.appendChild(document.createTextNode(msg.content));
       return wrap;
     }
 
@@ -1049,7 +1064,7 @@
       var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, history: history, mode: "agent", lang: "auto" }),
+        body: JSON.stringify({ prompt: prompt, history: history, mode: "agent", lang: "auto", memory: settings.memory || "" }),
         signal: controller ? controller.signal : undefined
       });
 
@@ -1208,7 +1223,7 @@
       var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: text, history: history, mode: chatMode, lang: lang || "auto" }),
+        body: JSON.stringify({ prompt: text, history: history, mode: chatMode, lang: lang || "auto", memory: settings.memory || "", web: settings.web !== false }),
         signal: controller.signal
       });
 
@@ -1733,7 +1748,8 @@
     if (/(?:^|[^а-яё])(песн[юяи]|песенк[ауи]|спой|трек)(?:[^а-яё]|$)|сочини.*(песн|трек|мелоди)|(создай|сделай|сгенерируй|запиши).*(песн|трек|музык)|музык[ауы]/.test(t)) return "song";
     if (/(озвуч|проговори|прочитай вслух|скажи голосом|произнеси|голосом)/.test(t)) return "tts";
     if (/(создай файл|сделай файл|файл с|файл:|сгенерируй файл)/.test(t)) return "file";
-    if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|найди в интернете|поищи в интернете|посмотри в интернете|узнай|курс|погод|новост|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани)/.test(t)) return "agent";
+    if (/(что\s+(у\s*меня\s+)?на\s+экране|посмотри\s+на\s+экран|что\s+на\s+скриншоте|опиши\s+экран|что\s+открыто\s+на\s+экране)/.test(t)) return "screen";
+    if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани)/.test(t)) return "agent";
     return "chat";
   }
 
@@ -1748,18 +1764,160 @@
     scrollToBottom(true);
   }
 
+  function setPendingImage(dataUrl, name) {
+    pendingImage = dataUrl ? { data: dataUrl, name: name || "изображение" } : null;
+    renderAttachPreview();
+  }
+
+  function renderAttachPreview() {
+    var box = els.attachPreview;
+    if (!box) return;
+    box.innerHTML = "";
+    if (!pendingImage) { box.hidden = true; return; }
+    box.hidden = false;
+    var img = document.createElement("img");
+    img.src = pendingImage.data;
+    img.alt = pendingImage.name;
+    box.appendChild(img);
+    box.appendChild(el("span", "attach-preview__name", pendingImage.name + " — можно задать вопрос или отправить как есть"));
+    var rm = el("button", "attach-preview__remove", "✕");
+    rm.type = "button";
+    rm.title = "Убрать изображение";
+    rm.addEventListener("click", function () { setPendingImage(null); els.input.focus(); });
+    box.appendChild(rm);
+  }
+
+  function readImageFile(file) {
+    if (!file || !/^image\//i.test(file.type || "")) return;
+    if (file.size > 15 * 1024 * 1024) { alert("Изображение больше 15 МБ — выберите поменьше."); return; }
+    var reader = new FileReader();
+    reader.onload = function () { setPendingImage(String(reader.result || ""), file.name || "изображение"); els.input.focus(); };
+    reader.readAsDataURL(file);
+  }
+
+  function rememberCommand(text) {
+    var m = text.match(/^запомни(?:\s*[,:—\-])?\s+(?:что\s+)?([\s\S]+)$/i);
+    if (!m || !m[1] || !m[1].trim()) return false;
+    var note = m[1].trim().replace(/\s+/g, " ").slice(0, 400);
+    var mem = String(settings.memory || "").trim();
+    if (mem.indexOf(note) === -1) mem = (mem ? mem + "\n" : "") + "- " + note;
+    settings.memory = mem.slice(-3000);
+    saveSettings();
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+    var idx = pushMessage(chat, { role: "assistant", content: "Запомнил: " + note });
+    els.thread.appendChild(messageNode(chat.messages[idx], idx));
+    setWelcome(false);
+    scrollToBottom(true);
+    return true;
+  }
+
+  async function runVision(text, imageData) {
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text || "Опиши изображение", userImage: imageData });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Смотрю на изображение" });
+    var node = messageNode(chat.messages[aiIndex], aiIndex);
+    els.thread.appendChild(node);
+    scrollToBottom(true);
+    setWelcome(false);
+    startBusy();
+
+    try {
+      var res = await fetchRetry(api() + "/api/vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: imageData, prompt: text || "Опиши, что изображено на картинке, и ответь на вопрос пользователя." }),
+        signal: controller.signal
+      });
+      var d = await res.json().catch(function () { return {}; });
+      if (!res.ok || !d.ok) throw new Error((d && d.error) || "Не удалось распознать изображение");
+      var msg = chat.messages[aiIndex];
+      msg.pending = false;
+      msg.status = "";
+      msg.content = d.text || "Не удалось распознать изображение";
+      saveChats();
+      refresh(aiIndex);
+    } catch (e) {
+      var m = chat.messages[aiIndex];
+      m.pending = false;
+      m.error = friendlyError(e);
+      saveChats();
+      refresh(aiIndex);
+    } finally {
+      endBusy();
+    }
+  }
+
+  async function runScreenVision(text) {
+    if (busy) return;
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Делаю снимок экрана" });
+    var node = messageNode(chat.messages[aiIndex], aiIndex);
+    els.thread.appendChild(node);
+    scrollToBottom(true);
+    setWelcome(false);
+    startBusy();
+
+    try {
+      if (!(await builderAlive())) throw new Error("Для снимка экрана нужен LK Agent — откройте LikeEF.exe на компьютере или запустите LK-Builder.exe.");
+      var sres = await fetchBuilder("/agent/screen", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, 30000);
+      var sd = await sres.json();
+      if (!sd || !sd.ok || !sd.path) throw new Error((sd && sd.error) || "Не удалось сделать снимок экрана");
+      var rres = await fetchBuilder("/agent/readb64", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: sd.path }) }, 30000);
+      var rd = await rres.json();
+      if (!rd || !rd.ok || !rd.b64) throw new Error((rd && rd.error) || "Не удалось прочитать снимок экрана");
+      var vres = await fetchRetry(api() + "/api/vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: "data:image/png;base64," + rd.b64, prompt: text }),
+        signal: controller.signal
+      });
+      var vd = await vres.json().catch(function () { return {}; });
+      if (!vres.ok || !vd.ok) throw new Error((vd && vd.error) || "Не удалось распознать экран");
+      var msg = chat.messages[aiIndex];
+      msg.pending = false;
+      msg.status = "";
+      msg.content = vd.text || "Не удалось распознать экран";
+      saveChats();
+      refresh(aiIndex);
+    } catch (e) {
+      var m = chat.messages[aiIndex];
+      m.pending = false;
+      m.error = friendlyError(e);
+      saveChats();
+      refresh(aiIndex);
+    } finally {
+      endBusy();
+    }
+  }
+
   function send(text, force) {
     text = String(text || "").trim();
-    if (!text || busy) return;
+    if ((!text && !pendingImage) || busy) return;
 
     els.input.value = "";
     autoGrow();
+
+    if (pendingImage) {
+      var p = pendingImage;
+      setPendingImage(null);
+      return runVision(text, p.data);
+    }
+    if (!force && rememberCommand(text)) return;
+
     var m = force ? "chat" : ((settings.advanced && mode !== "chat") ? mode : autoRoute(text));
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
     if (m === "tts") return runTts(text);
     if (m === "song") return runSong(text);
+    if (m === "screen") return runScreenVision(text);
     if (m === "agent") return ensureAgentAndRun(text);
     return runChat(text, m, settings.advanced ? (settings.lang || "auto") : "auto");
   }
@@ -2002,6 +2160,43 @@
       saveSettings();
     });
   }
+  if ($("#memory-text")) {
+    var saveMemory = function () { settings.memory = $("#memory-text").value.trim().slice(-3000); saveSettings(); };
+    $("#memory-text").addEventListener("change", saveMemory);
+    $("#memory-text").addEventListener("blur", saveMemory);
+  }
+  if ($("#web-toggle")) {
+    $("#web-toggle").addEventListener("change", function () { settings.web = $("#web-toggle").checked; saveSettings(); });
+  }
+  if (els.attachBtn && els.attachInput) {
+    els.attachBtn.addEventListener("click", function () { els.attachInput.click(); });
+    els.attachInput.addEventListener("change", function () {
+      var f = els.attachInput.files && els.attachInput.files[0];
+      els.attachInput.value = "";
+      if (f) readImageFile(f);
+    });
+  }
+  els.input.addEventListener("paste", function (e) {
+    var items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && /^image\//.test(items[i].type)) {
+        var f = items[i].getAsFile();
+        if (f) { e.preventDefault(); readImageFile(f); }
+        break;
+      }
+    }
+  });
+  var composerForm = $("#composer");
+  if (composerForm) {
+    composerForm.addEventListener("dragover", function (e) {
+      if (e.dataTransfer && /\bFiles\b/.test(String(e.dataTransfer.types || ""))) e.preventDefault();
+    });
+    composerForm.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && /^image\//i.test(f.type || "")) { e.preventDefault(); readImageFile(f); }
+    });
+  }
   applyAdvanced();
 
   els.input.addEventListener("input", autoGrow);
@@ -2087,6 +2282,8 @@
     $("#api-status").textContent = "";
     if ($("#adv-toggle")) $("#adv-toggle").checked = !!settings.advanced;
     if ($("#auto-toggle")) $("#auto-toggle").checked = !!settings.autonomy;
+    if ($("#memory-text")) $("#memory-text").value = settings.memory || "";
+    if ($("#web-toggle")) $("#web-toggle").checked = settings.web !== false;
     if ($("#voice-select")) {
       var vcur = settings.voice || "auto";
       var known = false;

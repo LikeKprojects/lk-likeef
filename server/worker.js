@@ -179,16 +179,30 @@ function buildMessages(body) {
     extra += LANG_PROMPTS[lang];
   }
 
-  const messages = [{ role: "system", content: BASE_PROMPT + extra }];
+  let sys = BASE_PROMPT + extra;
+  const today = new Date().toISOString().slice(0, 10);
+  sys += "\n\nСегодня: " + today + ".";
+  const memory = String(body.memory || "").trim();
+  if (memory) {
+    sys += "\n\nДолговременная память о пользователе (учитывай, если полезно, не пересказывай без нужды):\n" + memory.slice(0, 3000);
+  }
+  const search = String(body.search || "").trim();
+  if (search) {
+    sys +=
+      "\n\nСвежие результаты поиска в интернете по запросу пользователя (используй их для ответа, " +
+      "если они относятся к делу; указывай источники ссылками и не выдумывай того, чего в них нет):\n" + search.slice(0, 6000);
+  }
 
-  const history = Array.isArray(body.history) ? body.history.slice(-12) : [];
+  const messages = [{ role: "system", content: sys }];
+
+  const history = Array.isArray(body.history) ? body.history.slice(-20) : [];
   history.forEach((m) => {
     if (!m || !m.role || !m.content) return;
     if (m.role !== "user" && m.role !== "assistant") return;
-    messages.push({ role: m.role, content: String(m.content).slice(0, 6000) });
+    messages.push({ role: m.role, content: String(m.content).slice(0, 8000) });
   });
 
-  const prompt = (body.prompt || "").toString().slice(0, 6000);
+  const prompt = (body.prompt || "").toString().slice(0, 8000);
   messages.push({ role: "user", content: prompt || "Привет" });
   return messages;
 }
@@ -525,6 +539,188 @@ async function aiStreamWithTimeout(env, model, opts, timeoutMs) {
   });
 }
 
+function cleanSnippet(s) {
+  return String(s || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function wikiSearch(q) {
+  const out = [];
+  try {
+    const w = await fetch(
+      "https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + encodeURIComponent(q) + "&format=json&srlimit=4",
+      { headers: { "User-Agent": "LikeEF/1.0 (https://likekprojects.github.io/lk-likeef/)" }, signal: AbortSignal.timeout(4500) }
+    );
+    if (w.ok) {
+      const d = await w.json();
+      for (const it of (d.query && d.query.search) || []) {
+        out.push({
+          title: it.title,
+          url: "https://ru.wikipedia.org/wiki/" + encodeURIComponent(String(it.title).replace(/ /g, "_")),
+          snippet: cleanSnippet(it.snippet).slice(0, 300)
+        });
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+
+async function ddgInstant(q) {
+  const out = [];
+  try {
+    const r = await fetch(
+      "https://api.duckduckgo.com/?q=" + encodeURIComponent(q) + "&format=json&no_html=1&skip_disambig=1",
+      { headers: { "User-Agent": "LikeEF/1.0" }, signal: AbortSignal.timeout(3500) }
+    );
+    if (r.ok) {
+      const d = await r.json();
+      if (d.AbstractText && d.AbstractURL) {
+        out.push({ title: d.Heading || q, url: d.AbstractURL, snippet: cleanSnippet(d.AbstractText).slice(0, 300) });
+      }
+      for (const t of d.RelatedTopics || []) {
+        if (out.length >= 3) break;
+        if (t && t.FirstURL && t.Text) out.push({ title: d.Heading || q, url: t.FirstURL, snippet: cleanSnippet(t.Text).slice(0, 300) });
+      }
+    }
+  } catch (e) {}
+  return out;
+}
+
+const WMO_CODES = {
+  0: "ясно", 1: "небольшая облачность", 2: "переменная облачность", 3: "пасмурно",
+  45: "туман", 48: "туман с изморозью", 51: "слабая морось", 53: "морось", 55: "сильная морось",
+  56: "ледяная морось", 57: "сильная ледяная морось", 61: "слабый дождь", 63: "дождь", 65: "сильный дождь",
+  66: "ледяной дождь", 67: "сильный ледяной дождь", 71: "слабый снег", 73: "снег", 75: "сильный снег",
+  77: "снежные зёрна", 80: "небольшой ливень", 81: "ливень", 82: "сильный ливень",
+  85: "снегопад", 86: "сильный снегопад", 95: "гроза", 96: "гроза с градом", 99: "сильная гроза с градом"
+};
+
+async function weatherSearch(q) {
+  const out = [];
+  try {
+    const m = String(q).match(/погод\w*[^А-Яа-яЁёA-Za-z]*?(?:в|во|для|на)\s+([А-ЯЁа-яёA-Za-z][А-ЯЁа-яёA-Za-z\- ]{1,39})/i);
+    let city = (m ? m[1] : "").replace(/\s+(сейчас|сегодня|завтра|кратко|пожалуйста|и|на|в|во)\b.*$/i, "").trim();
+    if (!city && /москв/i.test(q)) city = "Москва";
+    if (!city) return out;
+    let loc = null;
+    for (const name of [city, city.replace(/(е|и|ы)$/i, "")].filter(Boolean)) {
+      const g = await fetch(
+        "https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(name) + "&count=1&language=ru",
+        { signal: AbortSignal.timeout(4000) }
+      );
+      if (!g.ok) continue;
+      const gd = await g.json();
+      loc = gd && gd.results && gd.results[0];
+      if (loc) break;
+    }
+    if (!loc) return out;
+    const w = await fetch(
+      "https://api.open-meteo.com/v1/forecast?latitude=" + loc.latitude + "&longitude=" + loc.longitude +
+        "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto",
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (!w.ok) return out;
+    const wd = await w.json();
+    const c = wd && wd.current;
+    if (!c) return out;
+    const desc = WMO_CODES[c.weather_code] || ("код " + c.weather_code);
+    out.push({
+      title: "Погода в " + loc.name + " (сейчас)",
+      url: "https://open-meteo.com/",
+      snippet: "Сейчас " + Math.round(c.temperature_2m) + "°C (ощущается как " + Math.round(c.apparent_temperature) + "°C), " + desc +
+        ", влажность " + c.relative_humidity_2m + "%, ветер " + Math.round(c.wind_speed_10m) + " км/ч. Данные open-meteo.com на " +
+        String(c.time || "").replace("T", "") + " UTC."
+    });
+  } catch (e) {}
+  return out;
+}
+
+async function ratesSearch(q) {
+  const out = [];
+  try {
+    const r = await fetch("https://open.er-api.com/v6/latest/USD", { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return out;
+    const d = await r.json();
+    const rates = d && d.rates;
+    if (!rates || !rates.RUB) return out;
+    const rub = rates.RUB;
+    const parts = ["1 USD = " + (Math.round(rub * 100) / 100) + " RUB"];
+    if (rates.EUR) parts.push("1 EUR = " + (Math.round((rub / rates.EUR) * 100) / 100) + " RUB");
+    out.push({
+      title: "Курсы валют (обновлено " + String(d.time_last_update_utc || "").slice(0, 16) + ")",
+      url: "https://open.er-api.com/",
+      snippet: parts.join(", ") + "."
+    });
+  } catch (e) {}
+  return out;
+}
+
+async function webSearch(query) {
+  const q = String(query || "").trim().slice(0, 300);
+  if (!q) return [];
+  const t = q.toLowerCase();
+  const tasks = [wikiSearch(q), ddgInstant(q)];
+  if (/погод/.test(t)) tasks.push(weatherSearch(q));
+  if (/(курс|валют|доллар|евро|рубл)/.test(t)) tasks.push(ratesSearch(q));
+  const res = await Promise.allSettled(tasks);
+  const out = [];
+  for (const r of res) {
+    if (r.status !== "fulfilled" || !r.value) continue;
+    for (const item of r.value) {
+      if (item && item.url && item.title && !out.some((o) => o.url === item.url)) out.push(item);
+    }
+  }
+  out.sort((a, b) => (/open-meteo|open\.er-api/.test(b.url) ? 1 : 0) - (/open-meteo|open\.er-api/.test(a.url) ? 1 : 0));
+  return out.slice(0, 6);
+}
+
+function looksLikeWebQuery(q) {
+  const t = String(q || "").trim().toLowerCase();
+  if (t.length < 12) return false;
+  if (/^(привет|здравствуй|добрый|спасибо|пока|как дела|напиши|сочини|переведи|исправь|объясни)\b/.test(t) && !/\?/.test(t)) return false;
+  return (
+    /\?/.test(t) ||
+    /(найди|поищи|поиск|новост|курс|погод|кто так|что так|где\s|когда\s|сколько\s|последн|сегодня|вчера|сейчас|актуальн|цена|стоимост|отзыв|рейтинг|сравни|вышл|релиз|верси|2024|2025|2026|чемпионат|выбор|матч)/.test(t)
+  );
+}
+
+async function handleVision(request, env, cors) {
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ error: "Некорректный JSON" }, 400, cors); }
+  const image = String((body && body.image) || "");
+  const prompt = String((body && body.prompt) || "Опиши изображение и ответь на вопрос пользователя.").slice(0, 2000);
+  if (!/^data:image\//i.test(image)) return json({ error: "Нужно изображение (data URL)" }, 400, cors);
+  if (!env.AI) return json({ error: "ИИ недоступен" }, 503, cors);
+  const model = env.AI_VISION_MODEL || "@cf/google/gemma-4-26b-a4b-it";
+  try {
+    const result = await env.AI.run(model, {
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", image_url: { url: image } }
+          ]
+        }
+      ],
+      max_tokens: 2000
+    });
+    const text = aiText(result).trim();
+    if (!text) return json({ error: "Модель не дала ответ" }, 502, cors);
+    return json({ ok: true, text: text, model: model }, 200, cors);
+  } catch (e) {
+    return json({ error: "Ошибка распознавания: " + (e && e.message ? e.message : String(e)) }, 502, cors);
+  }
+}
+
 async function handleChatStream(request, env, cors) {
   let body;
   try {
@@ -533,8 +729,21 @@ async function handleChatStream(request, env, cors) {
     return json({ error: "Некорректный JSON" }, 400, cors);
   }
 
-  const messages = buildMessages(body || {});
   const chatMode = String((body && body.mode) || "chat");
+  if (chatMode === "chat" && body && body.web !== false) {
+    const q = String(body.prompt || "").trim();
+    if (looksLikeWebQuery(q)) {
+      try {
+        const results = await webSearch(q);
+        if (results.length) {
+          body.search = results
+            .map((r, i) => (i + 1) + ". " + r.title + "\n" + r.url + "\n" + r.snippet)
+            .join("\n\n");
+        }
+      } catch (e) {}
+    }
+  }
+  const messages = buildMessages(body || {});
   const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
 
   // 1. Workers AI: сильная модель первой, затем быстрые запасные — каждая с таймаутом на первый токен.
@@ -825,6 +1034,21 @@ export default {
       const limit = await rateLimit(env, ip, 60, "img");
       if (!limit.ok) return json({ error: "Слишком много картинок. Подождите немного." }, 429, cors);
       return handleImage(request, env, cors);
+    }
+
+    if (url.pathname === "/api/vision") {
+      if (request.method !== "POST") return json({ error: "Метод не поддерживается" }, 405, cors);
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const limit = await rateLimit(env, ip, 60, "vision");
+      if (!limit.ok) return json({ error: "Слишком много запросов. Попробуйте позже.", limit: limit.limit }, 429, cors);
+      return handleVision(request, env, cors);
+    }
+
+    if (url.pathname === "/api/search") {
+      if (request.method !== "GET") return json({ error: "Метод не поддерживается" }, 405, cors);
+      const q = url.searchParams.get("q") || "";
+      const results = await webSearch(q);
+      return json({ ok: true, query: q, results: results }, 200, cors);
     }
 
     if (url.pathname === "/api/chat/stream" || url.pathname === "/api/chat-stream") {

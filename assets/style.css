@@ -793,3 +793,78 @@ select.input { padding: 0 10px; color: inherit; }
   color: #d8d2ee;
   white-space: pre-wrap;
 }
+
+/* ---------- вложение изображений и зрение ---------- */
+
+.attach {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: .15s;
+}
+.attach:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+
+.attach-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(800px, 100%);
+  margin: 0 auto 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #14112a;
+}
+.attach-preview img {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+}
+.attach-preview__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-preview__remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.attach-preview__remove:hover { color: var(--err); border-color: var(--err); }
+
+.input--area {
+  height: auto;
+  min-height: 64px;
+  padding: 9px 12px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.4;
+}
+
+.msg__userimg {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
