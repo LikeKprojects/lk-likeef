@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=9">
+<link rel="stylesheet" href="assets/style.css?v=10">
 </head>
 <body>
 
@@ -148,6 +148,24 @@
       <span>Автономный режим: агент выполняет действия на ПК (команды, файлы, скачивание) без подтверждений</span>
     </label>
 
+    <label class="field">
+      <span class="label">Голос озвучки и песен</span>
+      <select class="input" id="voice-select">
+        <option value="auto">Авто (по языку текста)</option>
+        <option value="ru_RU-irina-medium">Ирина — русский, женский</option>
+        <option value="ru_RU-dmitri-medium">Дмитрий — русский, мужской</option>
+        <option value="ru_RU-denis-medium">Денис — русский, мужской</option>
+        <option value="ru_RU-ruslan-medium">Руслан — русский, мужской</option>
+        <option value="en_US-lessac-high">Lessac — английский, женский</option>
+        <option value="en_US-ryan-high">Ryan — английский, мужской</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="label">Свой голос Piper (ID, необязательно)</span>
+      <input class="input" id="voice-custom" spellcheck="false" autocomplete="off" placeholder="например, de_DE-thorsten-medium или fr_FR-siwis-medium">
+    </label>
+
     <div class="dialog__sep"></div>
 
     <div class="dialog__row">
@@ -167,7 +185,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=10"></script>
+<script src="assets/app.js?v=11"></script>
 <script>
 if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -177,6 +195,7 @@ if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
 </script>
 </body>
 </html>
+
 
 
 

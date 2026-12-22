@@ -52,9 +52,9 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy };
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: raw.voice || "auto" };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false, voice: "auto" };
     }
   }
 
@@ -355,6 +355,62 @@
     return wrap;
   }
 
+  var sayAudio = null;
+  function stopSay(btn) {
+    if (sayAudio) { try { sayAudio.pause(); } catch (e) {} sayAudio = null; }
+    if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (e) {} }
+    if (btn) btn.textContent = "Озвучить";
+  }
+
+  function plainSpeech(text) {
+    return String(text || "")
+      .replace(/```[\s\S]*?```/g, " код ")
+      .replace(/`[^`]*`/g, " ")
+      .replace(/[#*_`>|]/g, "")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 3000);
+  }
+
+  async function speakText(text, btn) {
+    if (sayAudio || (window.speechSynthesis && window.speechSynthesis.speaking)) { stopSay(btn); return; }
+    var plain = plainSpeech(text);
+    if (!plain) return;
+    btn.textContent = "Стоп";
+    try {
+      var alive = await builderAlive();
+      if (alive) {
+        var res = await fetchBuilder("/agent/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: plain, lang: /[а-яё]/i.test(plain) ? "ru" : "en", voice: settings.voice || "auto" })
+        }, 180000);
+        var data = await res.json();
+        if (data && data.ok && data.b64) {
+          var blob = base64ToBlob(data.b64, /\.wav$/i.test(data.name) ? "audio/wav" : "audio/mpeg");
+          var url = URL.createObjectURL(blob);
+          var audio = new Audio(url);
+          sayAudio = audio;
+          audio.onended = function () { URL.revokeObjectURL(url); if (sayAudio === audio) { sayAudio = null; btn.textContent = "Озвучить"; } };
+          audio.onerror = function () { URL.revokeObjectURL(url); if (sayAudio === audio) { sayAudio = null; btn.textContent = "Озвучить"; } };
+          await audio.play();
+          return;
+        }
+      }
+    } catch (e) {}
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      try {
+        var u = new SpeechSynthesisUtterance(plain);
+        u.lang = /[а-яё]/i.test(plain) ? "ru-RU" : "en-US";
+        u.onend = function () { btn.textContent = "Озвучить"; };
+        window.speechSynthesis.speak(u);
+        return;
+      } catch (e) {}
+    }
+    btn.textContent = "Озвучить";
+  }
+
   function toolsNode(msg, index) {
     var bar = el("div", "msg__tools");
 
@@ -365,28 +421,10 @@
       bar.appendChild(copy);
     }
 
-    if (msg.content && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+    if (msg.content) {
       var say = el("button", "tool-btn", "Озвучить");
       say.type = "button";
-      say.addEventListener("click", function () {
-        try {
-          if (window.speechSynthesis.speaking) {
-            window.speechSynthesis.cancel();
-            say.textContent = "Озвучить";
-            return;
-          }
-          var plain = String(msg.content)
-            .replace(/```[\s\S]*?```/g, " код ")
-            .replace(/[#*_`>|]/g, "")
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-            .slice(0, 3000);
-          var u = new SpeechSynthesisUtterance(plain);
-          u.lang = "ru-RU";
-          u.onend = function () { say.textContent = "Озвучить"; };
-          say.textContent = "Стоп";
-          window.speechSynthesis.speak(u);
-        } catch (e) {}
-      });
+      say.addEventListener("click", function () { speakText(msg.content, say); });
       bar.appendChild(say);
     }
 
@@ -1549,7 +1587,7 @@
       var res = await fetchBuilder("/agent/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: body, lang: /[а-яё]/i.test(body) ? "ru" : "en" })
+        body: JSON.stringify({ text: body, lang: /[а-яё]/i.test(body) ? "ru" : "en", voice: settings.voice || "auto" })
       }, 180000);
       var data = await res.json();
       if (!data || !data.ok) throw new Error((data && data.error) || "Озвучка не удалась");
@@ -1646,7 +1684,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: song.title, style: song.style, bpm: song.bpm, lines: song.lines,
-          lang: /[а-яё]/i.test(song.lines.join(" ")) ? "ru" : "en"
+          lang: /[а-яё]/i.test(song.lines.join(" ")) ? "ru" : "en",
+          voice: settings.voice || "auto"
         })
       }, 300000);
       var s2 = await r2.json();
@@ -1945,6 +1984,21 @@
       saveSettings();
     });
   }
+  if ($("#voice-select")) {
+    $("#voice-select").addEventListener("change", function () {
+      if ($("#voice-custom")) $("#voice-custom").value = "";
+      settings.voice = $("#voice-select").value || "auto";
+      saveSettings();
+    });
+  }
+  if ($("#voice-custom")) {
+    $("#voice-custom").addEventListener("change", function () {
+      var v = $("#voice-custom").value.trim();
+      if (v) settings.voice = v;
+      else settings.voice = ($("#voice-select") && $("#voice-select").value) || "auto";
+      saveSettings();
+    });
+  }
   applyAdvanced();
 
   els.input.addEventListener("input", autoGrow);
@@ -2030,6 +2084,13 @@
     $("#api-status").textContent = "";
     if ($("#adv-toggle")) $("#adv-toggle").checked = !!settings.advanced;
     if ($("#auto-toggle")) $("#auto-toggle").checked = !!settings.autonomy;
+    if ($("#voice-select")) {
+      var vcur = settings.voice || "auto";
+      var known = false;
+      for (var vi = 0; vi < $("#voice-select").options.length; vi++) if ($("#voice-select").options[vi].value === vcur) known = true;
+      $("#voice-select").value = known ? vcur : "auto";
+      if ($("#voice-custom")) $("#voice-custom").value = known ? "" : vcur;
+    }
     $("#builder-url").value = builderUrl();
     $("#builder-status").textContent = "";
     $("#builder-info").textContent = "";
