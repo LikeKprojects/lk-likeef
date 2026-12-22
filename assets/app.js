@@ -43,7 +43,8 @@
     sidebar: $("#sidebar"),
     lang: $("#lang"),
     composerTop: $("#composer-top"),
-    advToggle: $("#adv-toggle")
+    advToggle: $("#adv-toggle"),
+    autoToggle: $("#auto-toggle")
   };
 
   /* ---------- хранилище ---------- */
@@ -51,9 +52,9 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced };
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false };
     }
   }
 
@@ -82,6 +83,7 @@
           if (m.error) copy.error = m.error;
           if (m.image) copy.image = { prompt: m.image.prompt, data: m.image.data, seed: m.image.seed };
           if (m.video) copy.video = { name: m.video.name, scenes: m.video.scenes };
+          if (m.audio) copy.audio = { name: m.audio.name, title: m.audio.title || "", text: m.audio.text || "", lyrics: m.audio.lyrics || [] };
           if (m.build && m.build.state === "done") copy.build = { state: "done", name: m.build.name, size: m.build.size };
           return copy;
         })
@@ -128,6 +130,13 @@
 
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  function readWithTimeout(reader, ms) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error("Сервер долго не отвечает — попробуйте ещё раз.")); }, ms);
+      reader.read().then(function (r) { clearTimeout(timer); resolve(r); }, function (e) { clearTimeout(timer); reject(e); });
+    });
   }
 
   async function fetchRetry(url, opts, tries) {
@@ -339,6 +348,7 @@
 
     if (msg.image) bubble.appendChild(imageNode(msg));
     if (msg.video) bubble.appendChild(videoNode(msg));
+    if (msg.audio) bubble.appendChild(audioNode(msg));
     if (msg.build) bubble.appendChild(buildNode(msg, index));
 
     wrap.appendChild(toolsNode(msg, index));
@@ -353,6 +363,31 @@
       copy.type = "button";
       copy.addEventListener("click", function () { copyText(msg.content, copy); });
       bar.appendChild(copy);
+    }
+
+    if (msg.content && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      var say = el("button", "tool-btn", "Озвучить");
+      say.type = "button";
+      say.addEventListener("click", function () {
+        try {
+          if (window.speechSynthesis.speaking) {
+            window.speechSynthesis.cancel();
+            say.textContent = "Озвучить";
+            return;
+          }
+          var plain = String(msg.content)
+            .replace(/```[\s\S]*?```/g, " код ")
+            .replace(/[#*_`>|]/g, "")
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+            .slice(0, 3000);
+          var u = new SpeechSynthesisUtterance(plain);
+          u.lang = "ru-RU";
+          u.onend = function () { say.textContent = "Озвучить"; };
+          say.textContent = "Стоп";
+          window.speechSynthesis.speak(u);
+        } catch (e) {}
+      });
+      bar.appendChild(say);
     }
 
     var chat = getChat();
@@ -430,6 +465,50 @@
     if (msg.video.scenes && msg.video.scenes.length) {
       box.appendChild(el("div", "genimg__cap", msg.video.scenes.join(" · ")));
     }
+    return box;
+  }
+
+  function audioNode(msg) {
+    var a = msg.audio || {};
+    var box = el("div", "genaudio");
+    if (a.url) {
+      var au = el("audio");
+      au.src = a.url;
+      au.controls = true;
+      au.preload = "metadata";
+      box.appendChild(au);
+
+      var bar = el("div", "genimg__bar");
+      var dl = el("button", "tool-btn", a.isSong ? "Скачать песню" : "Скачать аудио");
+      dl.type = "button";
+      dl.addEventListener("click", function () {
+        var link = document.createElement("a");
+        link.href = a.url;
+        link.download = a.name || "audio.mp3";
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(function () { link.remove(); }, 1000);
+      });
+      bar.appendChild(dl);
+      if (a.isSong && a.title) {
+        var again = el("button", "tool-btn", "Повторить песню");
+        again.type = "button";
+        again.addEventListener("click", function () {
+          if (a.req) runSong(a.req);
+        });
+        bar.appendChild(again);
+      }
+      box.appendChild(bar);
+    } else {
+      box.appendChild(el("div", "genimg__cap", "Аудио было в прошлой сессии — сгенерируйте заново."));
+    }
+    if (a.title) box.appendChild(el("div", "genimg__cap", "Песня «" + a.title + "»" + (a.style ? " · " + a.style : "") + (a.bpm ? " · " + a.bpm + " BPM" : "")));
+    if (a.lyrics && a.lyrics.length) {
+      var pre = el("pre", "audio__lyrics");
+      pre.textContent = a.lyrics.join("\n");
+      box.appendChild(pre);
+    }
+    if (a.text && !a.lyrics) box.appendChild(el("div", "genimg__cap", a.text.slice(0, 200)));
     return box;
   }
 
@@ -822,7 +901,7 @@
   }
 
   function askToolPermission(chat, call) {
-    if (autoApprove[chat.id]) return Promise.resolve(true);
+    if (settings.autonomy || autoApprove[chat.id]) return Promise.resolve(true);
     if (TOOLS_SAFE[call.name]) return Promise.resolve(true);
     return new Promise(function (resolve) {
       var box = el("div", "tool-ask");
@@ -942,7 +1021,7 @@
       var reader = res.body.getReader();
       var dec = new TextDecoder();
       while (true) {
-        var chunk = await reader.read();
+        var chunk = await readWithTimeout(reader, 15000);
         if (chunk.done) break;
         acc += dec.decode(chunk.value, { stream: true });
         paint();
@@ -1101,7 +1180,7 @@
       var reader = res.body.getReader();
       var dec = new TextDecoder();
       while (true) {
-        var chunk = await reader.read();
+        var chunk = await readWithTimeout(reader, 15000);
         if (chunk.done) break;
         acc += dec.decode(chunk.value, { stream: true });
         paint();
@@ -1330,7 +1409,7 @@
   }
 
   async function recordVideo(images, scenes) {
-    var W = 1280, H = 720, fps = 30, secPerScene = 2.6;
+    var W = 1280, H = 720, fps = 30, secPerScene = 2.0;
     var canvas = document.createElement("canvas");
     canvas.width = W;
     canvas.height = H;
@@ -1413,11 +1492,8 @@
     try {
       var scenes = await planScenes(text);
 
-      var images = [];
-      for (var i = 0; i < scenes.length; i++) {
-        setStatus(aiIndex, "Рисую кадр " + (i + 1) + " из " + scenes.length);
-        images.push(await fetchBitmap(scenes[i].prompt, i));
-      }
+      setStatus(aiIndex, "Рисую " + scenes.length + " кадров");
+      var images = await Promise.all(scenes.map(function (s, i) { return fetchBitmap(s.prompt, i); }));
 
       if (document.hidden) {
         setStatus(aiIndex, "Откройте вкладку LikeEF, чтобы собрать видео");
@@ -1445,18 +1521,161 @@
     }
   }
 
+  /* ---------- озвучка и песни ---------- */
+
+  function ttsTextFrom(text) {
+    return String(text || "")
+      .replace(/^(пожалуйста[, ]*)?(озвучь|озвучить|озвучивай|озвуч|проговори|прочитай вслух|скажи голосом|произнеси)\s*/i, "")
+      .replace(/^(этот\s+|это\s+)?текст\s*[:—-]?\s*/i, "")
+      .trim() || String(text || "").trim();
+  }
+
+  async function runTts(text) {
+    if (busy) return;
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+    setWelcome(false);
+
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Озвучиваю" });
+    els.thread.appendChild(messageNode(chat.messages[aiIndex], aiIndex));
+    scrollToBottom(true);
+    startBusy();
+
+    try {
+      var ok = await builderAlive();
+      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe.");
+      var body = ttsTextFrom(text);
+      var res = await fetchBuilder("/agent/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: body, lang: /[а-яё]/i.test(body) ? "ru" : "en" })
+      }, 90000);
+      var data = await res.json();
+      if (!data || !data.ok) throw new Error((data && data.error) || "Озвучка не удалась");
+      var blob = base64ToBlob(data.b64, /\.wav$/i.test(data.name) ? "audio/wav" : "audio/mpeg");
+      var msg = chat.messages[aiIndex];
+      msg.pending = false;
+      msg.content = "";
+      msg.audio = { url: URL.createObjectURL(blob), name: data.name || "tts.mp3", text: body, size: blob.size };
+      saveChats();
+      refresh(aiIndex);
+    } catch (e) {
+      fail(aiIndex, e);
+    } finally {
+      endBusy();
+    }
+  }
+
+  function parseSongJson(raw) {
+    var s = String(raw || "").trim();
+    var a = s.indexOf("{"), b = s.lastIndexOf("}");
+    if (a !== -1 && b > a) {
+      try {
+        var o = JSON.parse(s.slice(a, b + 1));
+        if (o && Array.isArray(o.lines) && o.lines.length) {
+          return {
+            title: String(o.title || "Песня"),
+            style: String(o.style || "pop"),
+            bpm: Number(o.bpm) || 100,
+            lines: o.lines.map(function (x) { return String(x); }).filter(Boolean).slice(0, 24)
+          };
+        }
+      } catch (e) {}
+    }
+    var clean = s.replace(/```[a-zа-я]*/gi, "").replace(/\*\*/g, "");
+    var lines = clean.split("\n").map(function (l) { return l.replace(/^[\d\-*.)\s«»"]+|[\s«»"]+$/g, "").trim(); })
+      .filter(function (l) {
+        return l && l.length > 2 &&
+          !/^(куплет|припев|bridge|chorus|verse|intro|outro|кода|вступление)\b/i.test(l) &&
+          !/^(песня|текст песни|название)\b/i.test(l) &&
+          !/^[\[(].*[\])]$/.test(l);
+      });
+    var title = "Песня";
+    var tm = clean.match(/^#+\s*(.+)$/m);
+    if (tm) title = tm[1].trim();
+    return { title: title, style: "pop", bpm: 100, lines: lines.slice(0, 24) };
+  }
+
+  async function runSong(text) {
+    if (busy) return;
+    var chat = ensureChat();
+    pushMessage(chat, { role: "user", content: text });
+    els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
+    setWelcome(false);
+
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Сочиняю песню" });
+    els.thread.appendChild(messageNode(chat.messages[aiIndex], aiIndex));
+    scrollToBottom(true);
+    startBusy();
+
+    try {
+      var ok = await builderAlive();
+      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe.");
+      var res = await fetchRetry(api() + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: text, history: [], mode: "song", lang: "auto" }),
+        signal: controller.signal
+      }, 2);
+      if (!res.ok) throw new Error("Сервер ответил " + res.status);
+      var data = await res.json();
+      var song = parseSongJson(data.answer || "");
+      if (!song.lines.length) throw new Error("Не получилось придумать строки песни.");
+
+      var msg = chat.messages[aiIndex];
+      msg.status = "Записываю музыку и вокал";
+      refresh(aiIndex);
+
+      var r2 = await fetchBuilder("/agent/song", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: song.title, style: song.style, bpm: song.bpm, lines: song.lines,
+          lang: /[а-яё]/i.test(song.lines.join(" ")) ? "ru" : "en"
+        })
+      }, 300000);
+      var s2 = await r2.json();
+      if (!s2 || !s2.ok) throw new Error((s2 && s2.error) || "Не удалось собрать песню");
+
+      var isWav = /\.wav$/i.test(s2.name || "");
+      var blob = base64ToBlob(s2.b64, isWav ? "audio/wav" : "audio/mpeg");
+      msg.pending = false;
+      msg.content = "";
+      msg.audio = {
+        url: URL.createObjectURL(blob),
+        name: s2.name || "song.mp3",
+        title: s2.title || song.title,
+        style: s2.style || song.style,
+        bpm: s2.bpm || song.bpm,
+        lyrics: s2.lyrics || song.lines,
+        size: blob.size,
+        isSong: true,
+        req: text
+      };
+      saveChats();
+      refresh(aiIndex);
+    } catch (e) {
+      fail(aiIndex, e);
+    } finally {
+      endBusy();
+    }
+  }
+
   /* ---------- отправка ---------- */
 
   function autoRoute(text) {
     var t = String(text).toLowerCase();
     if (/(нарисуй|нарисуйте|нарису|сгенерируй.*(картин|изображен)|картинк[ауеи]|изображени[ея]|постер|иллюстраци[юя])/.test(t) &&
-        !/(файл|документ|exe|apk|программ|сайт|страниц)/.test(t)) return "image";
+        !/(файл|документ|exe|apk|программ|сайт|страниц|озвуч)/.test(t)) return "image";
     if (/(?:^|[^а-яё])(apk|апк)(?:[^а-яё]|$)|\.apk|андроид/.test(t)) return "apk";
     if (/(майнкрафт|minecraft|датапак|datapack|(?:^|[^а-яё])мод(ы|ов|ом|а)?(?:[^а-яё]|$))/.test(t)) return "datapack";
     if (/(?:^|[^а-яё])(батник|bat|cmd|ps1|vbs|скрипт)(?:[^а-яё]|$)|\.bat|\.cmd|\.ps1|\.vbs/.test(t) && !/(exe|apk)/.test(t)) return "script";
     if (/(?:^|[^а-яё])(exe|\.exe)|собери\s+.*(exe|программу|приложение)|собрать\s+.*exe|скомпилир/.test(t)) return "exe";
     if (/(?:^|[^а-яё])(игр[ауы]|игру|игре|игрой|играть)/.test(t)) return "game";
     if (/(?:^|[^а-яё])(видео|ролик|клип)/.test(t) || /анимаци[юя]/.test(t)) return "video";
+    if (/(?:^|[^а-яё])(песн[юяи]|песенк[ауи]|спой|трек)(?:[^а-яё]|$)|сочини.*(песн|трек|мелоди)|(создай|сделай|сгенерируй|запиши).*(песн|трек|музык)|музык[ауы]/.test(t)) return "song";
+    if (/(озвуч|проговори|прочитай вслух|скажи голосом|произнеси|голосом)/.test(t)) return "tts";
     if (/(создай файл|сделай файл|файл с|файл:|сгенерируй файл)/.test(t)) return "file";
     if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|найди в интернете|поищи в интернете|посмотри в интернете|узнай|курс|погод|новост|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани)/.test(t)) return "agent";
     return "chat";
@@ -1483,6 +1702,8 @@
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
+    if (m === "tts") return runTts(text);
+    if (m === "song") return runSong(text);
     if (m === "agent") return ensureAgentAndRun(text);
     return runChat(text, m, settings.advanced ? (settings.lang || "auto") : "auto");
   }
@@ -1641,6 +1862,8 @@
       game: "Какую игру сделать?",
       file: "Какой файл создать?",
       video: "О чём видео?",
+      song: "Опишите песню: тема, настроение, стиль…",
+      tts: "Какой текст озвучить?",
       agent: "Что сделать на компьютере?",
       exe: "Опишите программу, которую собрать в EXE…"
     };
@@ -1700,6 +1923,12 @@
       settings.advanced = els.advToggle.checked;
       saveSettings();
       applyAdvanced();
+    });
+  }
+  if (els.autoToggle) {
+    els.autoToggle.addEventListener("change", function () {
+      settings.autonomy = els.autoToggle.checked;
+      saveSettings();
     });
   }
   applyAdvanced();
@@ -1786,6 +2015,7 @@
     $("#api-url").value = api();
     $("#api-status").textContent = "";
     if ($("#adv-toggle")) $("#adv-toggle").checked = !!settings.advanced;
+    if ($("#auto-toggle")) $("#auto-toggle").checked = !!settings.autonomy;
     $("#builder-url").value = builderUrl();
     $("#builder-status").textContent = "";
     $("#builder-info").textContent = "";
@@ -1848,6 +2078,9 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
+
+
 
 
 

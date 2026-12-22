@@ -127,6 +127,10 @@ const MODE_PROMPTS = {
     "`# pack.mcmeta`, `# data/lk/function/hello.mcfunction`, `# data/minecraft/tags/function/load.json`. " +
     "Для 1.21: pack.mcmeta = {\"pack\":{\"pack_format\":48,\"description\":\"...\"}}, функции лежат в data/<ns>/function/*.mcfunction, теги — в data/minecraft/tags/function/. " +
     "Если просят другую версию — используй её pack_format и путь functions вместо function. Никаких пояснений внутри файлов, кроме комментариев.",
+  song:
+    "\n\nЗадача: сочинить песню. Верни ТОЛЬКО JSON без markdown и пояснений: " +
+    '{"title":"Название","style":"pop","bpm":110,"lines":["строка 1","строка 2", ...]} ' +
+    "style: pop, rock, rap, calm или dance. Ровно 8 коротких строк на языке пользователя, с рифмой и смыслом. Никаких других полей и текста.",
   short:
     "\n\nОтвечай максимально кратко: одна-две фразы, без списков."
 };
@@ -245,7 +249,7 @@ function aiText(result) {
 
 async function askWorkersAI(env, messages) {
   if (!env.AI) throw new Error("Workers AI не подключён");
-  const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+  const model = env.AI_FAST_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
   const result = await env.AI.run(model, { messages, max_tokens: 4096 });
   const text = aiText(result);
   if (!text) throw new Error("пустой ответ Workers AI");
@@ -490,6 +494,37 @@ function sseToTextStream(stream) {
   });
 }
 
+async function aiStreamWithTimeout(env, model, opts, timeoutMs) {
+  const stream = await env.AI.run(model, opts);
+  if (!stream || typeof stream.getReader !== "function") throw new Error("no stream");
+  const reader = stream.getReader();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      try { reader.cancel(); } catch (e) {}
+      reject(new Error("ai first-chunk timeout"));
+    }, timeoutMs);
+  });
+  let first;
+  try {
+    first = await Promise.race([reader.read(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (first.done) return new ReadableStream({ start(c) { c.close(); } });
+  return new ReadableStream({
+    start(controller) { controller.enqueue(first.value); },
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (done) { controller.close(); return; }
+        controller.enqueue(value);
+      } catch (e) { controller.error(e); }
+    },
+    cancel() { return reader.cancel(); }
+  });
+}
+
 async function handleChatStream(request, env, cors) {
   let body;
   try {
@@ -502,25 +537,36 @@ async function handleChatStream(request, env, cors) {
   const chatMode = String((body && body.mode) || "chat");
   const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
 
-  // 1. Workers AI: основная модель, всегда доступна и отвечает потоком.
+  // 1. Workers AI: быстрые модели первыми, каждая с таймаутом на первый токен.
+  const FAST_MODEL = env.AI_FAST_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+  const CODER_MODEL = env.AI_CODER_MODEL || "@cf/qwen/qwen2.5-coder-32b-instruct";
+  const ULTRA_FAST = "@cf/meta/llama-3.1-8b-instruct-fast";
+  const SLOW_MODEL = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
+
+  const codeMode = chatMode === "exe" || chatMode === "apk" || chatMode === "site" || chatMode === "game" || chatMode === "script";
+  const models = [];
+  if (codeMode) models.push(CODER_MODEL);
+  models.push(FAST_MODEL);
+  models.push(ULTRA_FAST);
+  if (big) models.push(SLOW_MODEL);
+
   if (env.AI) {
-    try {
-      const model = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
-      const stream = await env.AI.run(model, {
-        messages,
-        max_tokens: big ? 6000 : 4096,
-        stream: true
-      });
-      if (stream && typeof stream.getReader === "function") {
+    for (const model of models) {
+      try {
+        const stream = await aiStreamWithTimeout(env, model, {
+          messages,
+          max_tokens: big ? 6000 : 2048,
+          stream: true
+        }, 6500);
         const headers = Object.assign({}, cors, {
           "Content-Type": "text/plain; charset=utf-8",
           "Cache-Control": "no-store",
           "X-Provider": "cloudflare:" + model
         });
         return new Response(sseToTextStream(stream), { status: 200, headers });
+      } catch (e) {
+        // пробуем следующую модель
       }
-    } catch (e) {
-      // идём дальше
     }
   }
 
@@ -542,7 +588,7 @@ async function handleChatStream(request, env, cors) {
   const errors = [];
   for (const provider of chain) {
     try {
-      const result = await provider.run(messages);
+      const result = await Promise.race([provider.run(messages), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000))]);
       const headers = Object.assign({}, cors, {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
@@ -574,7 +620,7 @@ async function handleChat(request, env, cors) {
   const errors = [];
   for (const provider of chain) {
     try {
-      const result = await provider.run(messages);
+      const result = await Promise.race([provider.run(messages), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000))]);
       return json(
         { answer: String(result.text), provider: result.provider },
         200,
@@ -723,6 +769,9 @@ export default {
         {
           ok: true,
           model: env.AI_MODEL || env.POLLINATIONS_MODEL || "llama",
+          fastModel: env.AI_FAST_MODEL || null,
+          coderModel: env.AI_CODER_MODEL || null,
+          build: "fast-1",
           providers: {
             pollinations: true,
             gemini: !!env.GEMINI_API_KEY,
@@ -770,6 +819,10 @@ export default {
     return json({ error: "Не найдено" }, 404, cors);
   }
 };
+
+
+
+
 
 
 

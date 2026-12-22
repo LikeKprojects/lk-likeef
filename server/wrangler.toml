@@ -22,6 +22,9 @@ GIGACHAT_SCOPE = "GIGACHAT_API_PERS"
 POLLINATIONS_MODEL = "openai-fast"
 # РњРѕРґРµР»СЊ Workers AI
 AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
+# Быстрые модели для ответов и кода (Llama 3.3 70B / Qwen coder)
+AI_FAST_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+AI_CODER_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
 
 [[kv_namespaces]]
 binding = "RATE_LIMIT"
@@ -31,6 +34,7 @@ id = "75ea44da11304581b1a73ec169a59e30"
 #   npx wrangler secret put GEMINI_API_KEY
 #   npx wrangler secret put GIGACHAT_AUTH_KEY     (СЃС‚СЂРѕРєР° Authorization РёР· РєР°Р±РёРЅРµС‚Р° РЎР±РµСЂР°)
 #   npx wrangler secret put OPENROUTER_API_KEY
+
 
 
 

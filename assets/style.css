@@ -774,3 +774,21 @@ a { color: #b7a6ff; }
 }
 .tool-ask__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tool-ask__check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+
+/* ---------- аудио ---------- */
+
+.genaudio { margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.genaudio audio { width: min(100%, 560px); }
+.audio__lyrics {
+  margin: 0;
+  padding: 10px 12px;
+  max-width: 560px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #100d1c;
+  font: 13.5px/1.55 var(--font);
+  color: #d8d2ee;
+  white-space: pre-wrap;
+}
