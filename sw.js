@@ -1,13 +1,13 @@
 ﻿// LikeEF — service worker. Свежие файлы всегда из сети, кэш — только запасной.
 
-const CACHE = "likeef-shell-v9";
+const CACHE = "likeef-shell-v10";
 
 const SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
   "./assets/style.css?v=9",
-  "./assets/app.js?v=9",
+  "./assets/app.js?v=10",
   "./assets/icon-192.png",
   "./assets/icon-512.png",
   "./docs/terms.html",
@@ -61,6 +61,7 @@ self.addEventListener("fetch", (event) => {
       )
   );
 });
+
 
 
 

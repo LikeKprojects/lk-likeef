@@ -1550,7 +1550,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: body, lang: /[а-яё]/i.test(body) ? "ru" : "en" })
-      }, 90000);
+      }, 180000);
       var data = await res.json();
       if (!data || !data.ok) throw new Error((data && data.error) || "Озвучка не удалась");
       var blob = base64ToBlob(data.b64, /\.wav$/i.test(data.name) ? "audio/wav" : "audio/mpeg");
@@ -1582,6 +1582,20 @@
           };
         }
       } catch (e) {}
+    }
+    var jt = s.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    var js = s.match(/"style"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    var jb = s.match(/"bpm"\s*:\s*(\d+)/);
+    var jl = s.match(/"lines"\s*:\s*\[([\s\S]*?)\]/);
+    if (jl) {
+      var rawItems = jl[1].match(/"((?:[^"\\]|\\.)*)"/g) || [];
+      var jlines = rawItems.map(function (x) { try { return JSON.parse(x); } catch (e) { return x.slice(1, -1); } })
+        .filter(function (x) { return x && String(x).trim().length > 1; }).slice(0, 24);
+      if (jlines.length) {
+        var jtitle = "Песня";
+        if (jt) { try { jtitle = JSON.parse('"' + jt[1] + '"'); } catch (e) { jtitle = jt[1]; } }
+        return { title: jtitle, style: js ? js[1].toLowerCase() : "pop", bpm: jb ? Number(jb[1]) : 100, lines: jlines.map(String) };
+      }
     }
     var clean = s.replace(/```[a-zа-я]*/gi, "").replace(/\*\*/g, "");
     var lines = clean.split("\n").map(function (l) { return l.replace(/^[\d\-*.)\s«»"]+|[\s«»"]+$/g, "").trim(); })
@@ -2078,6 +2092,7 @@
   setMode("chat");
   checkApi().catch(function () {});
 })();
+
 
 
 
