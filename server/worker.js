@@ -724,6 +724,21 @@ async function handleVision(request, env, cors) {
   }
 }
 
+const CHAT_MODELS = [
+  { id: "@cf/openai/gpt-oss-120b", label: "GPT-OSS 120B" },
+  { id: "@cf/deepseek-ai/deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash" },
+  { id: "@cf/zai-org/glm-5.3", label: "GLM-5.3" },
+  { id: "@cf/zai-org/glm-4.7-flash", label: "GLM-4.7 Flash" },
+  { id: "@cf/qwen/qwen3.8-27b", label: "Qwen3.8 27B" },
+  { id: "@cf/openai/gpt-oss-20b", label: "GPT-OSS 20B" },
+  { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", label: "Llama 3.3 70B" },
+  { id: "@cf/qwen/qwen2.5-coder-32b-instruct", label: "Qwen2.5 Coder 32B" },
+  { id: "@cf/mistralai/mistral-small-3.1-24b-instruct", label: "Mistral Small 3.1" },
+  { id: "@cf/meta/llama-4-scout-17b-16e-instruct", label: "Llama 4 Scout" },
+  { id: "@cf/google/gemma-4-26b-a4b-it", label: "Gemma 4 26B" },
+  { id: "@cf/meta/llama-3.1-8b-instruct-fast", label: "Llama 3.1 8B" }
+];
+
 async function handleChatStream(request, env, cors) {
   let body;
   try {
@@ -757,61 +772,103 @@ async function handleChatStream(request, env, cors) {
   const SLOW_MODEL = env.AI_MODEL || "@cf/meta/llama-4-scout-17b-16e-instruct";
 
   const codeMode = chatMode === "exe" || chatMode === "apk" || chatMode === "site" || chatMode === "game" || chatMode === "script";
-  const models = [];
-  if (codeMode) models.push(CODER_MODEL);
-  models.push(FAST_MODEL);
-  models.push(ULTRA_FAST);
-  if (big) models.push(SLOW_MODEL);
+  const wanted = String((body && body.model) || "").trim();
+  const ids = [];
+  if (wanted && wanted !== "auto" && CHAT_MODELS.some((m) => m.id === wanted)) ids.push(wanted);
+  if (codeMode) ids.push(CODER_MODEL);
+  ids.push(SMART_MODEL, FAST_MODEL, ULTRA_FAST);
+  if (big) ids.push(SLOW_MODEL);
+  for (const m of CHAT_MODELS) ids.push(m.id);
+  const models = [...new Set(ids)].filter(Boolean);
 
   if (env.AI) {
-    // 1.1. Умная модель (gpt-oss-120b): не-потоковый вызов, ответ отдаём сразу готовым текстом.
-    // Потоковый режим этой модели через привязку Workers AI приходит пустым, поэтому так надёжнее.
-    try {
-      const smartPromise = (async () => {
-        try {
-          return await env.AI.run(SMART_MODEL, {
-            messages,
-            max_tokens: big ? 8000 : 3000,
-            reasoning_effort: "low"
+    const smartFirst = models[0] === SMART_MODEL;
+    if (smartFirst) {
+      try {
+        const smartPromise = (async () => {
+          try {
+            return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000, reasoning_effort: "low" });
+          } catch (e1) {
+            return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000 });
+          }
+        })();
+        const smartResult = await Promise.race([
+          smartPromise,
+          new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 45000))
+        ]);
+        const smartText = aiText(smartResult).trim();
+        if (smartText) {
+          const headers = Object.assign({}, cors, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Provider": "cloudflare:" + SMART_MODEL
           });
-        } catch (e1) {
-          return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000 });
+          return new Response(smartText, { status: 200, headers });
         }
-      })();
-      const smartResult = await Promise.race([
-        smartPromise,
-        new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 60000))
-      ]);
-      const smartText = aiText(smartResult).trim();
-      if (smartText) {
-        const headers = Object.assign({}, cors, {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
-          "X-Provider": "cloudflare:" + SMART_MODEL
-        });
-        return new Response(smartText, { status: 200, headers });
-      }
-    } catch (e) {
-      // умная модель не ответила — переходим к быстрым потоковым моделям
+      } catch (e) {}
     }
 
-    for (const model of models) {
-      try {
-        const stream = await aiStreamWithTimeout(env, model, {
-          messages,
-          max_tokens: big ? 6000 : 2048,
-          stream: true
-        }, 6500);
-        const headers = Object.assign({}, cors, {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
-          "X-Provider": "cloudflare:" + model
-        });
-        return new Response(sseToTextStream(stream), { status: 200, headers });
-      } catch (e) {
-        // пробуем следующую модель
+    const relay = new ReadableStream({
+      async start(controller) {
+        const enc = new TextEncoder();
+        let acc = "";
+        const CONTINUE_PROMPT = "Продолжи ответ ровно с того места, где ты остановился. Не повторяй уже написанное и не начинай заново — просто продолжи текст.";
+        for (const model of models) {
+          if (model === SMART_MODEL && smartFirst) continue;
+          try {
+            const msgs = acc.trim()
+              ? messages.concat([{ role: "assistant", content: acc.slice(-6000) }, { role: "user", content: CONTINUE_PROMPT }])
+              : messages;
+            if (model === SMART_MODEL) {
+              let res;
+              try {
+                res = await Promise.race([
+                  env.AI.run(model, { messages: msgs, max_tokens: big ? 8000 : 3000, reasoning_effort: "low" }),
+                  new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 45000))
+                ]);
+              } catch (e0) {
+                res = await env.AI.run(model, { messages: msgs, max_tokens: big ? 8000 : 3000 });
+              }
+              const txt = aiText(res);
+              if (txt && txt.trim()) {
+                controller.enqueue(enc.encode(txt));
+                acc += txt;
+                break;
+              }
+              continue;
+            }
+            const stream = await aiStreamWithTimeout(env, model, {
+              messages: msgs,
+              max_tokens: big ? 6000 : 2048,
+              stream: true
+            }, 6500);
+            const reader = sseToTextStream(stream).getReader();
+            const dec = new TextDecoder();
+            let got = false;
+            while (true) {
+              const r = await reader.read();
+              if (r.done) break;
+              const piece = typeof r.value === "string" ? r.value : dec.decode(r.value, { stream: true });
+              if (piece) { got = true; acc += piece; controller.enqueue(enc.encode(piece)); }
+            }
+            const tail = dec.decode();
+            if (tail) { acc += tail; controller.enqueue(enc.encode(tail)); }
+            if (got) break;
+          } catch (e) {
+            // лимит или ошибка модели — следующая продолжит с уже написанного места
+          }
+        }
+        controller.close();
       }
-    }
+    });
+    return new Response(relay, {
+      status: 200,
+      headers: Object.assign({}, cors, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Provider": "cloudflare"
+      })
+    });
   }
 
   // 2. Pollinations: сильная модель, но бесплатный лимит жёсткий.
@@ -856,6 +913,14 @@ async function handleChat(request, env, cors) {
   }
 
   const messages = buildMessages(body || {});
+  const wanted = String((body && body.model) || "").trim();
+  if (wanted && wanted !== "auto" && env.AI && CHAT_MODELS.some((m) => m.id === wanted)) {
+    try {
+      const res = await env.AI.run(wanted, Object.assign({ messages: messages, max_tokens: 4000 }, wanted === "@cf/openai/gpt-oss-120b" ? { reasoning_effort: "low" } : {}));
+      const txt = aiText(res).trim();
+      if (txt) return json({ answer: txt, provider: "cloudflare:" + wanted }, 200, Object.assign({}, cors, { "X-Provider": "cloudflare:" + wanted }));
+    } catch (e) {}
+  }
   const chain = providerChain(env);
   if (!chain.length) {
     return json({ error: "Ни один провайдер не настроен" }, 503, cors);
@@ -1016,6 +1081,7 @@ export default {
           fastModel: env.AI_FAST_MODEL || null,
           coderModel: env.AI_CODER_MODEL || null,
           smartModel: env.AI_SMART_MODEL || "@cf/openai/gpt-oss-120b",
+          models: CHAT_MODELS,
           build: "fast-1",
           providers: {
             pollinations: true,

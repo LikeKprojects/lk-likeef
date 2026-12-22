@@ -4,6 +4,7 @@
   var FALLBACK_API = "https://likeef-api.likeef.workers.dev";
   var BUILDER_DEFAULT = window.LIKEEF_HOST || "http://127.0.0.1:57321";
   var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-builder/releases/latest";
+  var CLOUD_HOME = "https://likekprojects.github.io/LikeMIG/";
   var LS_CHATS = "likeef.chats.v2";
   var LS_SET = "likeef.settings.v2";
   var MAX_CONTEXT = 20;
@@ -65,10 +66,11 @@
       return {
         apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto",
         advanced: !!raw.advanced, autonomy: raw.autonomy !== false, voice: voice,
-        memory: String(raw.memory || ""), web: raw.web !== false, cloudPanel: String(raw.cloudPanel || "")
+        memory: String(raw.memory || ""), web: raw.web !== false, cloudPanel: String(raw.cloudPanel || ""),
+        model: String(raw.model || "auto"), agentToken: String(raw.agentToken || ""), useCloudAgent: !!raw.useCloudAgent
       };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: true, voice: "auto", memory: "", web: true, cloudPanel: "" };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: true, voice: "auto", memory: "", web: true, cloudPanel: "", model: "auto", agentToken: "", useCloudAgent: false };
     }
   }
 
@@ -132,13 +134,16 @@
   }
 
   function builderUrl() {
-    return String(settings.builderUrl || BUILDER_DEFAULT).replace(/\/+$/, "");
+    var u = settings.useCloudAgent && settings.cloudPanel ? settings.cloudPanel : (settings.builderUrl || BUILDER_DEFAULT);
+    return String(u).replace(/\/+$/, "");
   }
 
   function fetchBuilder(path, opts, timeout) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, timeout || 8000);
     var o = Object.assign({}, opts || {});
+    o.headers = Object.assign({}, o.headers || {});
+    if (settings.agentToken) o.headers["Authorization"] = "Bearer " + settings.agentToken;
     o.signal = ctrl.signal;
     return fetch(builderUrl() + path, o).finally(function () { clearTimeout(timer); });
   }
@@ -715,7 +720,7 @@
     var res = await fetchRetry(api() + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt, history: [], mode: chatMode, lang: lang === "apk" ? "java" : lang }),
+      body: JSON.stringify({ prompt: prompt, history: [], mode: chatMode, lang: lang === "apk" ? "java" : lang, model: settings.model || "auto" }),
       signal: controller ? controller.signal : undefined
     }, 2);
     if (!res.ok) return "";
@@ -772,7 +777,7 @@
     var res = await fetchRetry(api() + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt, history: [], mode: "exe", lang: lang }),
+      body: JSON.stringify({ prompt: prompt, history: [], mode: "exe", lang: lang, model: settings.model || "auto" }),
       signal: controller ? controller.signal : undefined
     }, 2);
     if (!res.ok) return "";
@@ -1124,7 +1129,7 @@
       var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: prompt, history: history, mode: "agent", lang: "auto", memory: settings.memory || "" }),
+        body: JSON.stringify({ prompt: prompt, history: history, mode: "agent", lang: "auto", memory: settings.memory || "", model: settings.model || "auto" }),
         signal: controller ? controller.signal : undefined
       });
 
@@ -1287,7 +1292,7 @@
       var res = await fetchRetry(api() + "/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: text, history: history, mode: chatMode, lang: lang || "auto", memory: settings.memory || "", web: settings.web !== false }),
+        body: JSON.stringify({ prompt: text, history: history, mode: chatMode, lang: lang || "auto", memory: settings.memory || "", web: settings.web !== false, model: settings.model || "auto" }),
         signal: controller.signal
       });
 
@@ -2237,6 +2242,25 @@
     els.connText.textContent = text;
   }
 
+  function populateModelSelect(list) {
+    var sel = $("#model-select");
+    if (!sel) return;
+    var cur = settings.model || "auto";
+    sel.innerHTML = "";
+    var auto = document.createElement("option");
+    auto.value = "auto";
+    auto.textContent = "Авто (GPT-OSS 120B + все встроенные)";
+    sel.appendChild(auto);
+    (list || []).forEach(function (mm) {
+      var o = document.createElement("option");
+      o.value = mm.id;
+      o.textContent = mm.label || mm.id;
+      sel.appendChild(o);
+    });
+    sel.value = cur;
+    if (!sel.value) { sel.value = "auto"; settings.model = "auto"; saveSettings(); }
+  }
+
   function prettyModel(m) {
     m = String(m || "");
     if (/gpt-oss/i.test(m)) return "GPT-OSS 120B";
@@ -2253,6 +2277,7 @@
       .then(function (d) {
         setConn(true, prettyModel(d.model));
         if (els.modelBadge) els.modelBadge.textContent = prettyModel(d.smartModel || d.model);
+        populateModelSelect(d.models || []);
         return d;
       })
       .catch(function () {
@@ -2307,13 +2332,16 @@
     return u.replace(/-8080(\.app\.github\.dev.*)$/i, "-3000$1");
   }
   function syncCloud() {
+    var panel = cloudPanelUrl();
     var link = $("#cloud-link");
-    if (link) link.href = cloudPanelUrl() || "https://github.com/LikeKprojects/LikeMIG";
+    if (link) link.href = panel || CLOUD_HOME;
     var oc = $("#open-cloud");
-    if (oc) oc.disabled = !cloudPanelUrl();
+    if (oc) oc.disabled = false;
     var od = $("#open-cloud-desktop");
-    if (od) od.href = cloudDesktopUrl() || "https://github.com/LikeKprojects/LikeMIG";
+    if (od) od.href = cloudDesktopUrl() || CLOUD_HOME;
     if ($("#cloud-panel")) $("#cloud-panel").value = settings.cloudPanel || "";
+    if ($("#cloud-agent-toggle")) $("#cloud-agent-toggle").checked = !!settings.useCloudAgent;
+    if ($("#agent-token")) $("#agent-token").value = settings.agentToken || "";
   }
   if ($("#cloud-panel")) {
     $("#cloud-panel").addEventListener("change", function () {
@@ -2322,10 +2350,27 @@
       syncCloud();
     });
   }
+  if ($("#cloud-agent-toggle")) {
+    $("#cloud-agent-toggle").addEventListener("change", function () {
+      settings.useCloudAgent = $("#cloud-agent-toggle").checked;
+      saveSettings();
+    });
+  }
+  if ($("#agent-token")) {
+    $("#agent-token").addEventListener("change", function () {
+      settings.agentToken = $("#agent-token").value.trim();
+      saveSettings();
+    });
+  }
+  if ($("#model-select")) {
+    $("#model-select").addEventListener("change", function () {
+      settings.model = $("#model-select").value || "auto";
+      saveSettings();
+    });
+  }
   if ($("#open-cloud")) {
     $("#open-cloud").addEventListener("click", function () {
-      var u = cloudPanelUrl();
-      if (u) window.open(u, "_blank", "noopener");
+      window.open(cloudPanelUrl() || CLOUD_HOME, "_blank", "noopener");
     });
   }
   if ($("#open-cloud-desktop")) {
