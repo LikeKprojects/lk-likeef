@@ -665,6 +665,53 @@
     return l === "auto" ? "csharp" : l;
   }
 
+  function stripCode(text) {
+    return String(text || "")
+      .replace(/```[\w+#-]*\n[\s\S]*?(?:```|$)/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function extractLooseCode(text, lang) {
+    var t = String(text || "");
+    var m;
+    if (lang === "python") {
+      m = t.match(/(?:^|\n)((?:import |from |def |class |if __name__)[\s\S]+)$/);
+      return m ? m[1].trim() : "";
+    }
+    if (lang === "java" || lang === "apk") {
+      m = t.match(/(?:^|\n)((?:package |import |public\s+(?:final\s+)?class)[\s\S]+)$/);
+      return m ? m[1].trim() : "";
+    }
+    m = t.match(/(?:^|\n)((?:using\s+System|namespace\s|public\s+(?:static\s+|partial\s+)?class)[\s\S]+)$/);
+    return m ? m[1].trim() : "";
+  }
+
+  async function requestProgramCode(userText, chatMode, lang) {
+    var what = {
+      csharp: "Windows-программа на C# (WinForms, .NET 10, один файл Program.cs)",
+      python: "программа на Python (tkinter, только стандартная библиотека, один файл .py)",
+      java: "программа на Java (Swing, один public class с main, один файл .java)",
+      apk: "Android-приложение (один файл MainActivity.java, package com.lk.app, только android.* и java.*, без XML и androidx)"
+    }[lang] || "программа на C# (WinForms)";
+    var fence = lang === "python" ? "python" : (lang === "csharp" ? "csharp" : "java");
+    var prompt =
+      "Пользователь просит: " + String(userText || "").trim() + "\n" +
+      "Сделай это сам, без уточняющих вопросов: придумай самый простой, но красивый и полностью законченный вариант и сразу верни готовый код. " +
+      "Формат ответа: ровно один блок ```" + fence + " с полным компилируемым файлом — " + what + ". " +
+      "Без заглушек, TODO и незаконченных методов. После блока — одна короткая строка, что делает программа.";
+    var res = await fetchRetry(api() + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: prompt, history: [], mode: chatMode, lang: lang === "apk" ? "java" : lang }),
+      signal: controller ? controller.signal : undefined
+    }, 2);
+    if (!res.ok) return "";
+    var data = await res.json();
+    var ans = String(data.answer || "");
+    return extractCode(ans, codeLangs(lang) || []) || extractLooseCode(ans, lang);
+  }
+
   function codeLangs(lang) {
     return {
       csharp: ["csharp", "cs", "c#", "dotnet"],
@@ -1192,7 +1239,8 @@
     pushMessage(chat, { role: "user", content: text });
     els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
 
-    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Думаю" });
+    var hideCode = chatMode === "exe" || chatMode === "apk";
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: hideCode ? "Готовлю программу" : "Думаю" });
     var node = messageNode(chat.messages[aiIndex], aiIndex);
     els.thread.appendChild(node);
     scrollToBottom(true);
@@ -1206,6 +1254,7 @@
     var timer = null;
 
     function paint() {
+      if (hideCode) return;
       var now = Date.now();
       if (now - lastPaint < 70) {
         if (timer) return;
@@ -1242,24 +1291,52 @@
         paint();
       }
       acc += dec.decode();
+
+      var msg = chat.messages[aiIndex];
+
+      if (hideCode) {
+        var progLang = chatMode === "apk" ? "apk" : buildLang();
+        var code = extractCode(acc, codeLangs(progLang) || []) || extractLooseCode(acc, progLang);
+        if (!code) {
+          msg.status = "Готовлю программу";
+          code = await requestProgramCode(text, chatMode, progLang);
+        }
+        if (!code) {
+          msg.pending = false;
+          msg.status = "";
+          msg.error = "Не получилось собрать программу. Нажмите «Ещё раз» или попробуйте переформулировать запрос.";
+          saveChats();
+          refresh(aiIndex);
+          return;
+        }
+        var cap = stripCode(acc);
+        msg.content = cap && cap.length <= 240 ? cap : "";
+        await buildExe(chat, aiIndex, code, 0, progLang);
+        msg.pending = false;
+        msg.status = "";
+        saveChats();
+        refresh(aiIndex);
+        return;
+      }
+
       paint();
       bubble.classList.remove("cursor");
 
-      var msg = chat.messages[aiIndex];
       msg.pending = false;
       msg.status = "";
       msg.content = acc.trim() || "Пустой ответ. Попробуйте переформулировать.";
       saveChats();
       refresh(aiIndex);
-      if (chatMode === "exe") await buildExe(chat, aiIndex);
-      else if (chatMode === "apk") await buildExe(chat, aiIndex, undefined, 0, "apk");
-      else if (chatMode === "script") await finishScript(chat, aiIndex);
+      if (chatMode === "script") await finishScript(chat, aiIndex);
       else if (chatMode === "datapack") await finishDatapack(chat, aiIndex);
     } catch (e) {
       bubble.classList.remove("cursor");
       var m = chat.messages[aiIndex];
       m.pending = false;
-      if (e && e.name === "AbortError") {
+      if (hideCode) {
+        m.content = "";
+        m.error = (e && e.name === "AbortError") ? "Остановлено." : friendlyError(e);
+      } else if (e && e.name === "AbortError") {
         m.content = acc.trim();
         if (!m.content) m.error = "Остановлено.";
       } else {
@@ -1272,7 +1349,6 @@
       if (timer) { clearTimeout(timer); timer = null; }
     }
   }
-
   function retryLast(index) {
     var chat = getChat();
     if (!chat || busy) return;

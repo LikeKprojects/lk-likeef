@@ -96,7 +96,8 @@ const MODE_PROMPTS = {
     "Application.EnableVisualStyles(), Application.SetCompatibleTextRenderingDefault(false) и Application.Run(form); " +
     "без NuGet, без внешних файлов, картинок, БД и сети; интерфейс создавай кодом, размер окна задавай явно. " +
     "Разрешены только System.Windows.Forms, System.Drawing и стандартные типы: не используй System.Data, System.IO, System.Net, System.Xml. " +
-    "Первая строка блока — имя файла, например // Calculator.cs. После блока — одна короткая строка, что делает программа.",
+    "Первая строка блока — имя файла, например // Calculator.cs. После блока — одна короткая строка, что делает программа. " +
+    "Не задавай уточняющих вопросов и не переспрашивай: если детали не указаны, выбери самый простой, но красивый и полностью законченный вариант сам и сразу верни готовый код.",
   game:
     "\n\nЗадача: игра. Верни один HTML-файл в блоке ```html (первая строка `<!-- game.html -->`). " +
     "Требования: холст или DOM на весь экран и адаптивно; без внешних ресурсов; управление стрелками/WASD и касанием " +
@@ -117,7 +118,8 @@ const MODE_PROMPTS = {
     "\n\nЗадача: Android-приложение, которое соберут в APK. Верни ОДИН файл MainActivity.java в блоке ```java. " +
     "Обязательно: `package com.lk.app;` и `public class MainActivity extends android.app.Activity` с методом `protected void onCreate(Bundle savedInstanceState)`. " +
     "Интерфейс строй ТОЛЬКО кодом (LinearLayout, TextView, Button, EditText и т.п.), без XML-разметки, без R.*, без androidx, без внешних библиотек — только android.* и java.*. " +
-    "minSdk 24, targetSdk 34. Первая строка блока — `// MainActivity.java`. После блока — одна короткая строка, что делает приложение.",
+    "minSdk 24, targetSdk 34. Первая строка блока — `// MainActivity.java`. После блока — одна короткая строка, что делает приложение. " +
+    "Не задавай уточняющих вопросов: если детали не указаны, выбери самый простой законченный вариант сам и сразу верни готовый код.",
   script:
     "\n\nЗадача: готовый скрипт. Верни ОДИН файл в одном блоке кода, первая строка блока — имя файла комментарием. " +
     "Батник: ```bat и первая строка `:: name.bat`. PowerShell: ```powershell и `# name.ps1`. Python: ```python и `# name.py`. " +
