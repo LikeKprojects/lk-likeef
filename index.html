@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LikeEF — ИИ-ассистент | LK</title>
 <meta name="description" content="LikeEF — ИИ-ассистент LK: отвечает коротко, пишет код, собирает игры и сайты, генерирует картинки, файлы и видео.">
-<meta name="theme-color" content="#0a0914">
+<meta name="theme-color" content="#1b1b1b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23231c45'/%3E%3Cpath d='M9 22V10h2.6v9.6H17V22H9z' fill='%23b39dff'/%3E%3Cpath d='M19 22V10h7v2.3h-4.4v2.5h4v2.3h-4v3.6H26V22h-7z' fill='%237c5cff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=12">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23232323'/%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%23f0f0f0'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2' fill='%23888888'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2' fill='%23888888'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2' fill='%23f0f0f0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css?v=13">
 </head>
 <body>
 
@@ -18,17 +18,31 @@
     <div class="side-top">
       <a class="brand" href="./">
         <span class="brand__mark">LK</span>
-        <span class="brand__name">Like<span>EF</span></span>
+        <span class="brand__name">LikeEF</span>
       </a>
       <button class="icon-btn only-mobile" id="sidebar-close" aria-label="Закрыть меню">✕</button>
     </div>
 
-    <button class="btn btn--primary btn--block" id="new-chat" type="button">+ Новый чат</button>
+    <div class="side-nav">
+      <button class="side-item" id="new-chat" type="button">
+        <span class="side-item__ico">＋</span><span>Новый чат</span>
+      </button>
+      <button class="side-item" id="search-toggle" type="button">
+        <span class="side-item__ico">⌕</span><span>Поиск</span>
+      </button>
+      <a class="side-item" id="cloud-link" href="https://github.com/LikeKprojects/LikeMIG" target="_blank" rel="noopener">
+        <span class="side-item__ico">▣</span><span>Облачный ПК</span>
+      </a>
+    </div>
+
+    <div class="side-search" id="side-search" hidden>
+      <input class="side-search__input" id="chat-search" type="search" placeholder="Поиск по чатам…" autocomplete="off">
+    </div>
 
     <nav class="chats" id="chats" aria-label="История чатов"></nav>
 
     <div class="side-bottom">
-      <button class="side-link" id="settings-open" type="button">Настройки</button>
+      <button class="side-link" id="settings-open" type="button">⚙ Настройки</button>
       <a class="side-link" href="docs/disclaimer.html">О сервисе</a>
     </div>
   </aside>
@@ -37,9 +51,11 @@
     <header class="topbar">
       <button class="icon-btn only-mobile" id="sidebar-open" aria-label="Меню">☰</button>
       <div class="topbar__title" id="chat-title">LikeEF</div>
-      <div class="conn" id="conn" title="Состояние сервера">
-        <span class="dot" id="conn-dot"></span>
-        <span id="conn-text">…</span>
+      <div class="topbar__right">
+        <div class="conn" id="conn" title="Состояние сервера">
+          <span class="dot" id="conn-dot"></span>
+          <span id="conn-text">…</span>
+        </div>
       </div>
     </header>
 
@@ -93,11 +109,19 @@
         </button>
         <input type="file" id="attach-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
         <textarea id="input" rows="1" placeholder="Напишите запрос…" autocomplete="off"></textarea>
-        <button class="send" id="send" type="submit" title="Отправить" aria-label="Отправить">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6l2.3 7.2L14 12l-8.3 1.2z" fill="currentColor"/></svg>
-        </button>
         <button class="stop" id="stop" type="button" hidden aria-label="Остановить">■</button>
+        <button class="send" id="send" type="submit" title="Отправить" aria-label="Отправить">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </form>
+      <div class="composer-bar">
+        <label class="allow-all" title="Агент выполняет действия на ПК и в облачном ПК без подтверждений">
+          <input type="checkbox" id="allow-all">
+          <span class="allow-all__ico">⚡</span>
+          <span>Разрешать всё</span>
+        </label>
+        <span class="model-badge" id="model-badge">LikeEF</span>
+      </div>
       <div class="under" id="under">Enter — отправить · Shift+Enter — новая строка</div>
     </div>
   </main>
@@ -134,7 +158,7 @@
     </div>
 
     <label class="field">
-      <span class="label">Адрес LK Agent (компьютер)</span>
+      <span class="label">Адрес LK Agent (компьютер или облачный ПК)</span>
       <input class="input" id="builder-url" spellcheck="false" autocomplete="off">
     </label>
 
@@ -150,7 +174,7 @@
 
     <label class="tool-ask__check">
       <input type="checkbox" id="auto-toggle">
-      <span>Автономный режим: агент выполняет действия на ПК (команды, файлы, скачивание) без подтверждений</span>
+      <span>«Разрешать всё»: агент сам выполняет действия на ПК (команды, файлы, скачивание) без подтверждений</span>
     </label>
 
     <label class="field">
@@ -184,6 +208,19 @@
 
     <div class="dialog__sep"></div>
 
+    <label class="field">
+      <span class="label">Облачный ПК LikeMIG — адрес панели</span>
+      <input class="input" id="cloud-panel" spellcheck="false" autocomplete="off" placeholder="https://&lt;codespace&gt;-8080.app.github.dev">
+    </label>
+
+    <div class="dialog__row">
+      <button class="btn btn--ghost" id="open-cloud" type="button">Открыть панель ПК</button>
+      <a class="btn btn--ghost" id="open-cloud-desktop" href="https://github.com/LikeKprojects/LikeMIG" target="_blank" rel="noopener">Рабочий стол</a>
+      <span class="dialog__status" id="cloud-status"></span>
+    </div>
+
+    <div class="dialog__sep"></div>
+
     <div class="dialog__row">
       <button class="btn btn--ghost" id="export-chat" type="button">Скачать чат (.md)</button>
       <button class="btn btn--ghost" id="clear-all" type="button">Удалить все чаты</button>
@@ -201,7 +238,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=14"></script>
+<script src="assets/app.js?v=15"></script>
 <script>
 if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {
@@ -211,14 +248,3 @@ if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
 </script>
 </body>
 </html>
-
-
-
-
-
-
-
-
-
-
-

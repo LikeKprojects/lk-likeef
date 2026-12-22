@@ -24,6 +24,7 @@
   var controller = null;
   var artifact = { code: "", name: "артефакт", tab: "preview" };
   var pendingImage = null;
+  var chatFilter = "";
 
   var els = {
     thread: $("#thread"),
@@ -48,7 +49,9 @@
     autoToggle: $("#auto-toggle"),
     attachBtn: $("#attach-btn"),
     attachInput: $("#attach-input"),
-    attachPreview: $("#attach-preview")
+    attachPreview: $("#attach-preview"),
+    modelBadge: $("#model-badge"),
+    allowAll: $("#allow-all")
   };
 
   /* ---------- хранилище ---------- */
@@ -61,11 +64,11 @@
       else if (/^ru_RU-(dmitri|denis|ruslan)-/i.test(voice)) voice = "silero-aidar";
       return {
         apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto",
-        advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: voice,
-        memory: String(raw.memory || ""), web: raw.web !== false
+        advanced: !!raw.advanced, autonomy: raw.autonomy !== false, voice: voice,
+        memory: String(raw.memory || ""), web: raw.web !== false, cloudPanel: String(raw.cloudPanel || "")
       };
     } catch (e) {
-      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false, voice: "auto", memory: "", web: true };
+      return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: true, voice: "auto", memory: "", web: true, cloudPanel: "" };
     }
   }
 
@@ -88,6 +91,7 @@
         id: c.id,
         title: c.title,
         createdAt: c.createdAt,
+        pinned: !!c.pinned,
         messages: c.messages.map(function (m) {
           var copy = { role: m.role, content: m.content };
           if (m.role === "tool") { copy.tname = m.tname || ""; return copy; }
@@ -188,6 +192,11 @@
     var t = els.thread;
     var near = t.scrollHeight - t.scrollTop - t.clientHeight < 160;
     if (force || near) t.scrollTop = t.scrollHeight;
+  }
+
+  function formatElapsed(ms) {
+    var sec = Math.max(0, Number(ms || 0)) / 1000;
+    return (sec >= 10 ? String(Math.round(sec)) : sec.toFixed(1).replace(".", ",")) + " с";
   }
 
   /* ---------- markdown ---------- */
@@ -358,6 +367,9 @@
       return wrap;
     }
 
+    if (msg.role !== "user" && !msg.error && !msg.pending && msg.elapsed != null) {
+      bubble.appendChild(el("div", "msg__meta", "Готово · " + formatElapsed(msg.elapsed) + " ›"));
+    }
     if (msg.error) {
       bubble.appendChild(el("div", "msg__err", msg.error));
     } else if (msg.content) {
@@ -1080,13 +1092,14 @@
     }
     setWelcome(false);
 
-    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: "Думаю и действую" });
+    var aiIndex = pushMessage(chat, { role: "assistant", content: "", pending: true, status: depth ? ("Думаю и действую · шаг " + (depth + 1)) : "Думаю и действую" });
     var node = messageNode(chat.messages[aiIndex], aiIndex);
     els.thread.appendChild(node);
     scrollToBottom(true);
     if (depth === 0) startBusy();
 
     var prompt = opts.isTool ? ("Результат инструмента " + (opts.tname || "") + ":\n" + input) : input;
+    var t0 = Date.now();
     var acc = "";
     var started = false;
     var bubble = node.querySelector(".msg__bubble");
@@ -1135,12 +1148,13 @@
 
       var msg = chat.messages[aiIndex];
       msg.pending = false;
+      msg.elapsed = Date.now() - t0;
       msg.content = acc.trim() || "…";
       saveChats();
       refresh(aiIndex);
 
       var calls = parseToolCalls(acc);
-      if (calls.length && depth < 10) {
+      if (calls.length && depth < 30) {
         var parts = [];
         var names = [];
         for (var ci = 0; ci < calls.length; ci++) {
@@ -1234,6 +1248,7 @@
   }
 
   async function runChat(text, chatMode, lang) {
+    var t0 = Date.now();
     var chat = ensureChat();
     var history = historyOf(chat);
     pushMessage(chat, { role: "user", content: text });
@@ -1314,6 +1329,7 @@
         await buildExe(chat, aiIndex, code, 0, progLang);
         msg.pending = false;
         msg.status = "";
+        msg.elapsed = Date.now() - t0;
         saveChats();
         refresh(aiIndex);
         return;
@@ -1324,6 +1340,7 @@
 
       msg.pending = false;
       msg.status = "";
+      msg.elapsed = Date.now() - t0;
       msg.content = acc.trim() || "Пустой ответ. Попробуйте переформулировать.";
       saveChats();
       refresh(aiIndex);
@@ -1825,7 +1842,7 @@
     if (/(озвуч|проговори|прочитай вслух|скажи голосом|произнеси|голосом)/.test(t)) return "tts";
     if (/(создай файл|сделай файл|файл с|файл:|сгенерируй файл)/.test(t)) return "file";
     if (/(что\s+(у\s*меня\s+)?на\s+экране|посмотри\s+на\s+экран|что\s+на\s+скриншоте|опиши\s+экран|что\s+открыто\s+на\s+экране)/.test(t)) return "screen";
-    if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани)/.test(t)) return "agent";
+    if (/(скриншот|снимок экрана|рабоч(ий|ем) стол|рабочем столе|папк|запусти|открой|удали|установи|скачай|загрузи|расписан|который час|сколько времени|сделай документ|создай документ|ворд|word|excel|таблиц|pdf|презентац|сохрани|на пк|на компьютере|в терминале|выполни|переименуй|скопируй|перемести|создай папку|сделай папку|запиши)/.test(t)) return "agent";
     return "chat";
   }
 
@@ -1890,6 +1907,7 @@
   }
 
   async function runVision(text, imageData) {
+    var t0 = Date.now();
     var chat = ensureChat();
     pushMessage(chat, { role: "user", content: text || "Опиши изображение", userImage: imageData });
     els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
@@ -1913,6 +1931,7 @@
       var msg = chat.messages[aiIndex];
       msg.pending = false;
       msg.status = "";
+      msg.elapsed = Date.now() - t0;
       msg.content = d.text || "Не удалось распознать изображение";
       saveChats();
       refresh(aiIndex);
@@ -1929,6 +1948,7 @@
 
   async function runScreenVision(text) {
     if (busy) return;
+    var t0 = Date.now();
     var chat = ensureChat();
     pushMessage(chat, { role: "user", content: text });
     els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
@@ -1959,6 +1979,7 @@
       var msg = chat.messages[aiIndex];
       msg.pending = false;
       msg.status = "";
+      msg.elapsed = Date.now() - t0;
       msg.content = vd.text || "Не удалось распознать экран";
       saveChats();
       refresh(aiIndex);
@@ -2090,33 +2111,77 @@
 
   function renderChatList() {
     els.chats.innerHTML = "";
-    if (!chats.length) {
-      els.chats.appendChild(el("div", "genimg__cap", "Пока пусто"));
+    var q = String(chatFilter || "").trim().toLowerCase();
+    function match(c) {
+      if (!q) return true;
+      if (String(c.title || "").toLowerCase().indexOf(q) !== -1) return true;
+      return (c.messages || []).some(function (m) {
+        return m.role !== "tool" && String(m.content || "").toLowerCase().indexOf(q) !== -1;
+      });
+    }
+    var visible = chats.filter(match);
+    if (!visible.length) {
+      els.chats.appendChild(el("div", "chats-empty", q ? "Ничего не найдено" : "Пока пусто"));
       return;
     }
-    chats.forEach(function (c) {
-      var item = el("button", "chat-item" + (c.id === activeId ? " is-active" : ""));
-      item.type = "button";
-      item.appendChild(el("span", "chat-item__title", c.title || "Новый чат"));
+    var pinned = visible.filter(function (c) { return !!c.pinned; });
+    var regular = visible.filter(function (c) { return !c.pinned; });
 
-      var del = el("span", "chat-item__del", "✕");
-      del.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        removeChat(c.id);
+    function addSection(label, list, withPlus) {
+      if (!list.length && !withPlus) return;
+      var head = el("div", "side-label");
+      head.appendChild(el("span", null, label));
+      if (withPlus) {
+        var plus = el("button", "side-label__add", "＋");
+        plus.type = "button";
+        plus.title = "Новый чат";
+        plus.addEventListener("click", newChat);
+        head.appendChild(plus);
+      }
+      els.chats.appendChild(head);
+      list.forEach(function (c) {
+        var item = el("div", "chat-item" + (c.id === activeId ? " is-active" : ""));
+        item.setAttribute("role", "button");
+        item.tabIndex = 0;
+        item.appendChild(el("span", "chat-item__title", c.title || "Новый чат"));
+
+        var pin = el("button", "chat-item__pin" + (c.pinned ? " is-on" : ""), c.pinned ? "★" : "☆");
+        pin.type = "button";
+        pin.title = c.pinned ? "Открепить" : "Закрепить";
+        pin.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          c.pinned = !c.pinned;
+          saveChats();
+          renderChatList();
+        });
+        item.appendChild(pin);
+
+        var del = el("button", "chat-item__del", "✕");
+        del.type = "button";
+        del.title = "Удалить";
+        del.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          removeChat(c.id);
+        });
+        item.appendChild(del);
+
+        item.addEventListener("click", function () {
+          activeId = c.id;
+          els.sidebar.classList.remove("is-open");
+          renderChatList();
+          renderThread();
+        });
+        item.addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); item.click(); }
+        });
+
+        els.chats.appendChild(item);
       });
-      item.appendChild(del);
+    }
 
-      item.addEventListener("click", function () {
-        activeId = c.id;
-        els.sidebar.classList.remove("is-open");
-        renderChatList();
-        renderThread();
-      });
-
-      els.chats.appendChild(item);
-    });
+    addSection("Закреплённые", pinned, false);
+    addSection("Чаты", regular, true);
   }
-
   function removeChat(id) {
     chats = chats.filter(function (c) { return c.id !== id; });
     if (!chats.length) {
@@ -2174,6 +2239,7 @@
 
   function prettyModel(m) {
     m = String(m || "");
+    if (/gpt-oss/i.test(m)) return "GPT-OSS 120B";
     if (/llama-4/i.test(m)) return "Llama 4";
     if (/llama-3/i.test(m)) return "Llama 3";
     if (/qwen/i.test(m)) return "Qwen";
@@ -2186,6 +2252,7 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         setConn(true, prettyModel(d.model));
+        if (els.modelBadge) els.modelBadge.textContent = prettyModel(d.smartModel || d.model);
         return d;
       })
       .catch(function () {
@@ -2215,10 +2282,72 @@
       applyAdvanced();
     });
   }
+  function syncAutonomy() {
+    if (els.autoToggle) els.autoToggle.checked = !!settings.autonomy;
+    if (els.allowAll) els.allowAll.checked = !!settings.autonomy;
+  }
   if (els.autoToggle) {
     els.autoToggle.addEventListener("change", function () {
       settings.autonomy = els.autoToggle.checked;
       saveSettings();
+      syncAutonomy();
+    });
+  }
+  if (els.allowAll) {
+    els.allowAll.addEventListener("change", function () {
+      settings.autonomy = els.allowAll.checked;
+      saveSettings();
+      syncAutonomy();
+    });
+  }
+  function cloudPanelUrl() { return String(settings.cloudPanel || "").trim().replace(/\/+$/, ""); }
+  function cloudDesktopUrl() {
+    var u = cloudPanelUrl();
+    if (!u) return "";
+    return u.replace(/-8080(\.app\.github\.dev.*)$/i, "-3000$1");
+  }
+  function syncCloud() {
+    var link = $("#cloud-link");
+    if (link) link.href = cloudPanelUrl() || "https://github.com/LikeKprojects/LikeMIG";
+    var oc = $("#open-cloud");
+    if (oc) oc.disabled = !cloudPanelUrl();
+    var od = $("#open-cloud-desktop");
+    if (od) od.href = cloudDesktopUrl() || "https://github.com/LikeKprojects/LikeMIG";
+    if ($("#cloud-panel")) $("#cloud-panel").value = settings.cloudPanel || "";
+  }
+  if ($("#cloud-panel")) {
+    $("#cloud-panel").addEventListener("change", function () {
+      settings.cloudPanel = $("#cloud-panel").value.trim();
+      saveSettings();
+      syncCloud();
+    });
+  }
+  if ($("#open-cloud")) {
+    $("#open-cloud").addEventListener("click", function () {
+      var u = cloudPanelUrl();
+      if (u) window.open(u, "_blank", "noopener");
+    });
+  }
+  if ($("#open-cloud-desktop")) {
+    $("#open-cloud-desktop").addEventListener("click", function (e) {
+      if (!cloudDesktopUrl()) return;
+      e.preventDefault();
+      window.open(cloudDesktopUrl(), "_blank", "noopener");
+    });
+  }
+  if ($("#search-toggle")) {
+    $("#search-toggle").addEventListener("click", function () {
+      var box = $("#side-search");
+      if (!box) return;
+      box.hidden = !box.hidden;
+      if (!box.hidden) { var inp = $("#chat-search"); if (inp) inp.focus(); }
+      else { chatFilter = ""; if ($("#chat-search")) $("#chat-search").value = ""; renderChatList(); }
+    });
+  }
+  if ($("#chat-search")) {
+    $("#chat-search").addEventListener("input", function () {
+      chatFilter = $("#chat-search").value || "";
+      renderChatList();
     });
   }
   if ($("#voice-select")) {
@@ -2274,6 +2403,8 @@
     });
   }
   applyAdvanced();
+  syncAutonomy();
+  syncCloud();
 
   els.input.addEventListener("input", autoGrow);
 
@@ -2359,6 +2490,9 @@
     if ($("#adv-toggle")) $("#adv-toggle").checked = !!settings.advanced;
     if ($("#auto-toggle")) $("#auto-toggle").checked = !!settings.autonomy;
     if ($("#memory-text")) $("#memory-text").value = settings.memory || "";
+    if ($("#cloud-panel")) $("#cloud-panel").value = settings.cloudPanel || "";
+    syncCloud();
+    syncAutonomy();
     if ($("#web-toggle")) $("#web-toggle").checked = settings.web !== false;
     if ($("#voice-select")) {
       var vcur = settings.voice || "auto";
