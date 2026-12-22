@@ -669,12 +669,12 @@
 
   function extractCode(text, langs) {
     var re = /```([\w+#-]*)\n([\s\S]*?)(?:```|$)/g;
-    var m, last = null;
+    var m, best = null;
     while ((m = re.exec(String(text || "")))) {
       var lang = (m[1] || "").toLowerCase();
-      if (!langs.length || langs.indexOf(lang) !== -1) last = m[2];
+      if ((!langs.length || langs.indexOf(lang) !== -1) && (!best || m[2].length > best.length)) best = m[2];
     }
-    return last;
+    return best;
   }
 
   function buildLang() {
@@ -763,6 +763,101 @@
     return "LikeApp";
   }
 
+  function maskCSharp(s) {
+    var out = "";
+    var i = 0, n = s.length, mode = 0;
+    while (i < n) {
+      var c = s[i], nx = s[i + 1];
+      if (mode === 0) {
+        if (c === "/" && nx === "/") { mode = 1; out += "  "; i += 2; continue; }
+        if (c === "/" && nx === "*") { mode = 2; out += "  "; i += 2; continue; }
+        if (c === "@" && nx === '"') { mode = 4; out += "  "; i += 2; continue; }
+        if (c === '"') { mode = 3; out += " "; i++; continue; }
+        if (c === "'") { mode = 5; out += " "; i++; continue; }
+        out += c; i++; continue;
+      }
+      if (mode === 1) { if (c === "\n") { mode = 0; out += "\n"; } else out += " "; i++; continue; }
+      if (mode === 2) { if (c === "*" && nx === "/") { mode = 0; out += "  "; i += 2; continue; } out += c === "\n" ? "\n" : " "; i++; continue; }
+      if (mode === 3) { if (c === "\\") { out += "  "; i += 2; continue; } if (c === '"') mode = 0; out += c === "\n" ? "\n" : " "; i++; continue; }
+      if (mode === 4) { if (c === '"' && nx === '"') { out += "  "; i += 2; continue; } if (c === '"') { mode = 0; out += " "; i++; continue; } out += c === "\n" ? "\n" : " "; i++; continue; }
+      if (mode === 5) { if (c === "\\") { out += "  "; i += 2; continue; } if (c === "'") mode = 0; out += c === "\n" ? "\n" : " "; i++; continue; }
+    }
+    return out;
+  }
+
+  /* Чинит типичную ошибку CS8803: код верхнего уровня после классов (часто [STAThread] static void Main()). */
+  function sanitizeCSharp(code) {
+    var s = String(code || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    s = s.replace(/^\s*```[a-zA-Z#+]*\s*\n/, "").replace(/\n\s*```\s*$/, "");
+    try {
+      var masked = maskCSharp(s);
+      var depth = 0;
+      for (var k = 0; k < masked.length; k++) {
+        if (masked[k] === "{") depth++;
+        else if (masked[k] === "}") depth = Math.max(0, depth - 1);
+      }
+      if (depth > 0 && depth <= 6) { s += "\n" + new Array(depth + 1).join("}\n"); masked = maskCSharp(s); }
+      function topItems(mk) {
+        var items = [], i = 0, n = mk.length;
+        while (i < n) {
+          while (i < n && /\s/.test(mk[i])) i++;
+          if (i >= n) break;
+          var start = i, d = 0;
+          while (i < n) {
+            var c = mk[i];
+            if (c === "{") d++;
+            else if (c === "}") { d--; if (d <= 0) { i++; break; } }
+            else if (c === ";" && d === 0) { i++; break; }
+            i++;
+          }
+          if (i === start) break;
+          items.push({ start: start, end: i, text: mk.slice(start, i) });
+        }
+        return items;
+      }
+      var items = topItems(masked);
+      function isTypeDecl(t) { return /^\s*(?:\[[^\]]*\]\s*)*(?:(?:public|internal|private|protected|static|partial|sealed|abstract|readonly|file|new|unsafe)\s+)*(?:class|struct|record|interface|enum)\b/.test(t); }
+      function isNamespace(t) { return /^\s*namespace\b/.test(t); }
+      function isUsing(t) { return /^\s*(?:global\s+)?using\b/.test(t); }
+      var seenDecl = false, declItem = null, tailItems = [];
+      for (var j = 0; j < items.length; j++) {
+        var it = items[j];
+        if (isUsing(it.text) || /^\s*\[assembly\s*:/.test(it.text)) continue;
+        if (isNamespace(it.text) || isTypeDecl(it.text)) { seenDecl = true; declItem = it; continue; }
+        if (seenDecl) tailItems.push(it);
+      }
+      if (!tailItems.length) return s;
+      var tailStart = tailItems[0].start;
+      var tailEnd = tailItems[tailItems.length - 1].end;
+      var tail = s.slice(tailStart, tailEnd).trim();
+      var headMasked = masked.slice(0, tailStart);
+      var tailMasked = masked.slice(tailStart, tailEnd);
+      var headHasMain = /\bMain\s*\(/.test(headMasked);
+      var tailHasMain = /\bMain\s*\(/.test(tailMasked);
+      var head = s.slice(0, tailStart).replace(/\s+$/, "");
+      var rest = s.slice(tailEnd).replace(/^\s+/, "");
+      if (tailHasMain && headHasMain) { s = head + (rest ? "\n" + rest : "") + "\n"; return s; }
+      var wrap = "";
+      if (tailHasMain) {
+        wrap = "static class Program\n{\n" + tail + "\n}\n";
+      } else if (!headHasMain) {
+        wrap = "static class Program\n{\n    [System.STAThread]\n    static void Main()\n    {\n" + tail.replace(/^/gm, "        ") + "\n    }\n}\n";
+      } else {
+        s = head + (rest ? "\n" + rest : "") + "\n";
+        return s;
+      }
+      if (declItem && isNamespace(declItem.text)) {
+        var closeIdx = masked.lastIndexOf("}", declItem.end - 1);
+        if (closeIdx >= declItem.start) {
+          s = s.slice(0, closeIdx) + "\n" + wrap + s.slice(closeIdx, tailStart) + (rest ? "\n" + rest : "");
+          return s;
+        }
+      }
+      s = head + "\n\n" + wrap + (rest ? "\n" + rest : "");
+    } catch (e) {}
+    return s;
+  }
+
   async function requestFix(code, log, lang) {
     var spec = {
       csharp: "Исправь код и верни полный компилируемый файл Program.cs на C# (WinForms, .NET 10)",
@@ -771,7 +866,8 @@
       apk: "Исправь код и верни полный файл MainActivity.java для Android (package com.lk.app; public class MainActivity extends android.app.Activity; только android.* и java.*, без androidx, без XML и R.*)"
     }[lang] || "Исправь код и верни полный файл";
     var fence = lang === "csharp" ? "csharp" : (lang === "python" ? "python" : "java");
-    var prompt = "Сборка программы не удалась. " + spec + " в одном блоке ```" + fence + ". Только код, без пояснений.\n\n" +
+    var hint = lang === "csharp" ? " Обязательно: весь код и точка входа [STAThread] public static void Main() — ВНУТРИ класса (например, class Program). Не используй инструкции верхнего уровня (top-level statements) и не пиши ничего после закрывающей скобки класса — это ошибка CS8803. Верни полный исправленный файл заново." : "";
+    var prompt = "Сборка программы не удалась. " + spec + " в одном блоке ```" + fence + ". Только код, без пояснений." + hint + "\n\n" +
       "Ошибки сборки:\n" + String(log).slice(-1500) +
       "\n\nТекущий код:\n```" + fence + "\n" + code + "\n```";
     var res = await fetchRetry(api() + "/api/chat", {
@@ -782,7 +878,8 @@
     }, 2);
     if (!res.ok) return "";
     var data = await res.json();
-    return extractCode(data.answer || "", codeLangs(lang) || []) || "";
+    var ans = String(data.answer || "");
+    return extractCode(ans, codeLangs(lang) || []) || extractLooseCode(ans, lang) || "";
   }
 
   async function buildExe(chat, aiIndex, codeOverride, attempt, langOverride) {
@@ -800,6 +897,7 @@
     }
 
     var code = codeOverride || extractCode(msg.content, langs);
+    if (code && lang === "csharp") code = sanitizeCSharp(code);
     if (!code) {
       msg.build = { state: "error", text: "В ответе нет блока кода на " + langLabel(lang) + " — собирать нечего." };
       refresh(aiIndex);
@@ -833,13 +931,13 @@
       var data = await res.json();
 
       if (!data.ok) {
-        if (!attempt) {
+        if (attempt < 2) {
           msg.build = { state: "running", text: "Ошибка сборки — исправляю код" };
           refresh(aiIndex);
           var fixed = "";
           try { fixed = await requestFix(code, data.log || data.error || "", lang); } catch (e) { fixed = ""; }
           if (fixed && fixed !== code) {
-            return buildExe(chat, aiIndex, fixed, 1, lang);
+            return buildExe(chat, aiIndex, fixed, attempt + 1, lang);
           }
         }
         msg.build = {

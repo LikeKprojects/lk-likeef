@@ -93,7 +93,7 @@ const MODE_PROMPTS = {
   exe:
     "\n\nЗадача: программа для Windows, которую соберут в EXE. Верни ОДИН файл Program.cs на C# для .NET 10 WinForms. " +
     "Требования: подключай каждый namespace через using (System, System.Drawing, System.Windows.Forms и др.); " +
-    "все классы в одном файле; обязателен [STAThread] static void Main() с Application.SetHighDpiMode(HighDpiMode.PerMonitorV2), " +
+    "весь код — ВНУТРИ классов (точка входа [STAThread] static void Main() внутри класса Program, например); никаких инструкций верхнего уровня (top-level statements) и ничего после закрывающей скобки класса; все классы в одном файле; обязателен [STAThread] static void Main() с Application.SetHighDpiMode(HighDpiMode.PerMonitorV2), " +
     "Application.EnableVisualStyles(), Application.SetCompatibleTextRenderingDefault(false) и Application.Run(form); " +
     "без NuGet, без внешних файлов, картинок, БД и сети; интерфейс создавай кодом, размер окна задавай явно. " +
     "Разрешены только System.Windows.Forms, System.Drawing и стандартные типы: не используй System.Data, System.IO, System.Net, System.Xml. " +
