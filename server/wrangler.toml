@@ -25,6 +25,8 @@ AI_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct"
 # Быстрые модели для ответов и кода (Llama 3.3 70B / Qwen coder)
 AI_FAST_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 AI_CODER_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
+# Умная модель для обычных ответов
+AI_SMART_MODEL = "@cf/openai/gpt-oss-120b"
 
 [[kv_namespaces]]
 binding = "RATE_LIMIT"

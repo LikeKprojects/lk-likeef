@@ -52,7 +52,10 @@
   function loadSettings() {
     try {
       var raw = JSON.parse(localStorage.getItem(LS_SET) || "{}");
-      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: raw.voice || "auto" };
+      var voice = raw.voice || "auto";
+      if (/^ru_RU-irina-/i.test(voice)) voice = "silero-baya";
+      else if (/^ru_RU-(dmitri|denis|ruslan)-/i.test(voice)) voice = "silero-aidar";
+      return { apiUrl: raw.apiUrl || FALLBACK_API, builderUrl: raw.builderUrl || BUILDER_DEFAULT, lang: raw.lang || "auto", advanced: !!raw.advanced, autonomy: !!raw.autonomy, voice: voice };
     } catch (e) {
       return { apiUrl: FALLBACK_API, builderUrl: BUILDER_DEFAULT, lang: "auto", advanced: false, autonomy: false, voice: "auto" };
     }

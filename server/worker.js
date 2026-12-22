@@ -537,7 +537,8 @@ async function handleChatStream(request, env, cors) {
   const chatMode = String((body && body.mode) || "chat");
   const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
 
-  // 1. Workers AI: быстрые модели первыми, каждая с таймаутом на первый токен.
+  // 1. Workers AI: сильная модель первой, затем быстрые запасные — каждая с таймаутом на первый токен.
+  const SMART_MODEL = env.AI_SMART_MODEL || "@cf/openai/gpt-oss-120b";
   const FAST_MODEL = env.AI_FAST_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
   const CODER_MODEL = env.AI_CODER_MODEL || "@cf/qwen/qwen2.5-coder-32b-instruct";
   const ULTRA_FAST = "@cf/meta/llama-3.1-8b-instruct-fast";
@@ -551,6 +552,37 @@ async function handleChatStream(request, env, cors) {
   if (big) models.push(SLOW_MODEL);
 
   if (env.AI) {
+    // 1.1. Умная модель (gpt-oss-120b): не-потоковый вызов, ответ отдаём сразу готовым текстом.
+    // Потоковый режим этой модели через привязку Workers AI приходит пустым, поэтому так надёжнее.
+    try {
+      const smartPromise = (async () => {
+        try {
+          return await env.AI.run(SMART_MODEL, {
+            messages,
+            max_tokens: big ? 8000 : 3000,
+            reasoning_effort: "low"
+          });
+        } catch (e1) {
+          return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000 });
+        }
+      })();
+      const smartResult = await Promise.race([
+        smartPromise,
+        new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 60000))
+      ]);
+      const smartText = aiText(smartResult).trim();
+      if (smartText) {
+        const headers = Object.assign({}, cors, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Provider": "cloudflare:" + SMART_MODEL
+        });
+        return new Response(smartText, { status: 200, headers });
+      }
+    } catch (e) {
+      // умная модель не ответила — переходим к быстрым потоковым моделям
+    }
+
     for (const model of models) {
       try {
         const stream = await aiStreamWithTimeout(env, model, {

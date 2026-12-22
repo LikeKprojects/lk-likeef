@@ -151,19 +151,20 @@
     <label class="field">
       <span class="label">Голос озвучки и песен</span>
       <select class="input" id="voice-select">
-        <option value="auto">Авто (по языку текста)</option>
-        <option value="ru_RU-irina-medium">Ирина — русский, женский</option>
-        <option value="ru_RU-dmitri-medium">Дмитрий — русский, мужской</option>
-        <option value="ru_RU-denis-medium">Денис — русский, мужской</option>
-        <option value="ru_RU-ruslan-medium">Руслан — русский, мужской</option>
+        <option value="auto">Авто (русский — Silero, английский — Piper)</option>
+        <option value="silero-baya">Бая — русский, женский (живой)</option>
+        <option value="silero-kseniya">Ксения — русский, женский</option>
+        <option value="silero-xenia">Ксюша — русский, женский</option>
+        <option value="silero-aidar">Айдар — русский, мужской</option>
+        <option value="silero-eugene">Евгений — русский, мужской</option>
         <option value="en_US-lessac-high">Lessac — английский, женский</option>
         <option value="en_US-ryan-high">Ryan — английский, мужской</option>
       </select>
     </label>
 
     <label class="field">
-      <span class="label">Свой голос Piper (ID, необязательно)</span>
-      <input class="input" id="voice-custom" spellcheck="false" autocomplete="off" placeholder="например, de_DE-thorsten-medium или fr_FR-siwis-medium">
+      <span class="label">Свой голос Piper или Silero (ID, необязательно)</span>
+      <input class="input" id="voice-custom" spellcheck="false" autocomplete="off" placeholder="например, de_DE-thorsten-medium или silero-aidar">
     </label>
 
     <div class="dialog__sep"></div>
@@ -185,7 +186,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=11"></script>
+<script src="assets/app.js?v=12"></script>
 <script>
 if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {
