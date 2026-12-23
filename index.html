@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23232323'/%3E%3Crect x='7' y='7' width='8' height='8' rx='2' fill='%23f0f0f0'/%3E%3Crect x='17' y='7' width='8' height='8' rx='2' fill='%23888888'/%3E%3Crect x='7' y='17' width='8' height='8' rx='2' fill='%23888888'/%3E%3Crect x='17' y='17' width='8' height='8' rx='2' fill='%23f0f0f0'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=14">
+<link rel="stylesheet" href="assets/style.css?v=15">
 </head>
 <body>
 
@@ -104,10 +104,10 @@
       </div>
       <div class="attach-preview" id="attach-preview" hidden></div>
       <form class="composer" id="composer">
-        <button class="attach" id="attach-btn" type="button" title="Прикрепить изображение" aria-label="Прикрепить изображение">
+        <button class="attach" id="attach-btn" type="button" title="Прикрепить изображение или файл" aria-label="Прикрепить изображение или файл">
           <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M21 11.5 12.1 20.4a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.9 1.9 0 0 1-2.6-2.6l8.2-8.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
         </button>
-        <input type="file" id="attach-input" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <input type="file" id="attach-input" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.js,.ts,.py,.cs,.java,.cpp,.c,.h,.html,.css,.xml,.yml,.yaml,.log,.bat,.cmd,.ps1,.sh,.ini,.sql" hidden>
         <textarea id="input" rows="1" placeholder="Напишите запрос…" autocomplete="off"></textarea>
         <button class="stop" id="stop" type="button" hidden aria-label="Остановить">■</button>
         <button class="send" id="send" type="submit" title="Отправить" aria-label="Отправить">
@@ -255,7 +255,7 @@
   </form>
 </dialog>
 
-<script src="assets/app.js?v=19"></script>
+<script src="assets/app.js?v=20"></script>
 <script>
 if (!window.LIKEEF_HOST && "serviceWorker" in navigator) {
   window.addEventListener("load", function () {

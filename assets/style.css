@@ -1058,3 +1058,12 @@ input[type="checkbox"] { accent-color: #d0d0d0; }
   border-radius: 12px;
   margin-bottom: 8px;
 }
+
+
+/* ---------- таблицы в ответах и файлы во вложении ---------- */
+.tbl-wrap { overflow-x: auto; margin: 10px 0; }
+.tbl-wrap table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.tbl-wrap th, .tbl-wrap td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+.tbl-wrap th { background: #262626; font-weight: 600; color: #f0f0f0; }
+.tbl-wrap tr:nth-child(even) td { background: rgba(255, 255, 255, .025); }
+.attach-preview__file { width: 52px; height: 52px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; font-size: 20px; color: var(--muted); background: #1b1b1b; }

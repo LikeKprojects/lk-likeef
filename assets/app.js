@@ -25,6 +25,7 @@
   var controller = null;
   var artifact = { code: "", name: "артефакт", tab: "preview" };
   var pendingImage = null;
+  var pendingFile = null;
   var chatFilter = "";
 
   var els = {
@@ -299,6 +300,18 @@
       return "\n<ol>" + items + "</ol>\n";
     });
 
+    html = html.replace(/(?:^|\n)(\|[^\n]+\|\s*\n\|[\s:|-]+\|\s*\n(?:\|[^\n]+\|\s*(?:\n|$))+)/g, function (m, body) {
+      var rows = body.trim().split("\n").filter(function (r) { return r.trim(); });
+      if (rows.length < 3) return m;
+      function cells(line) { return line.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map(function (c) { return c.trim(); }); }
+      var head = cells(rows[0]);
+      var tbl = '<div class="tbl-wrap"><table><thead><tr>' + head.map(function (h) { return "<th>" + h + "</th>"; }).join("") + "</tr></thead><tbody>";
+      for (var ri = 2; ri < rows.length; ri++) {
+        var cs = cells(rows[ri]);
+        tbl += "<tr>" + cs.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>";
+      }
+      return "\n\n" + tbl + "</tbody></table></div>\n\n";
+    });
     var parts = html.split(/\n{2,}/);
     var out = parts.map(function (p) {
       p = p.trim();
@@ -2055,6 +2068,13 @@
 
   function setPendingImage(dataUrl, name) {
     pendingImage = dataUrl ? { data: dataUrl, name: name || "изображение" } : null;
+    if (pendingImage) pendingFile = null;
+    renderAttachPreview();
+  }
+
+  function setPendingFile(text, name) {
+    pendingFile = text != null ? { text: text, name: name || "файл" } : null;
+    if (pendingFile) pendingImage = null;
     renderAttachPreview();
   }
 
@@ -2062,26 +2082,47 @@
     var box = els.attachPreview;
     if (!box) return;
     box.innerHTML = "";
-    if (!pendingImage) { box.hidden = true; return; }
+    if (!pendingImage && !pendingFile) { box.hidden = true; return; }
     box.hidden = false;
-    var img = document.createElement("img");
-    img.src = pendingImage.data;
-    img.alt = pendingImage.name;
-    box.appendChild(img);
-    box.appendChild(el("span", "attach-preview__name", pendingImage.name + " — можно задать вопрос или отправить как есть"));
-    var rm = el("button", "attach-preview__remove", "✕");
-    rm.type = "button";
-    rm.title = "Убрать изображение";
-    rm.addEventListener("click", function () { setPendingImage(null); els.input.focus(); });
-    box.appendChild(rm);
+    if (pendingImage) {
+      var img = document.createElement("img");
+      img.src = pendingImage.data;
+      img.alt = pendingImage.name;
+      box.appendChild(img);
+      box.appendChild(el("span", "attach-preview__name", pendingImage.name + " — можно задать вопрос или отправить как есть"));
+      var rm = el("button", "attach-preview__remove", "✕");
+      rm.type = "button";
+      rm.title = "Убрать изображение";
+      rm.addEventListener("click", function () { setPendingImage(null); els.input.focus(); });
+      box.appendChild(rm);
+      return;
+    }
+    box.appendChild(el("span", "attach-preview__file", "▤"));
+    var kb = Math.max(1, Math.round(String(pendingFile.text || "").length / 1024));
+    box.appendChild(el("span", "attach-preview__name", pendingFile.name + " · ~" + kb + " КБ — можно задать вопрос по файлу"));
+    var rm2 = el("button", "attach-preview__remove", "✕");
+    rm2.type = "button";
+    rm2.title = "Убрать файл";
+    rm2.addEventListener("click", function () { setPendingFile(null); els.input.focus(); });
+    box.appendChild(rm2);
   }
 
   function readImageFile(file) {
-    if (!file || !/^image\//i.test(file.type || "")) return;
-    if (file.size > 15 * 1024 * 1024) { alert("Изображение больше 15 МБ — выберите поменьше."); return; }
-    var reader = new FileReader();
-    reader.onload = function () { setPendingImage(String(reader.result || ""), file.name || "изображение"); els.input.focus(); };
-    reader.readAsDataURL(file);
+    if (!file) return;
+    if (/^image\//i.test(file.type || "")) {
+      if (file.size > 15 * 1024 * 1024) { alert("Изображение больше 15 МБ — выберите поменьше."); return; }
+      var reader = new FileReader();
+      reader.onload = function () { setPendingImage(String(reader.result || ""), file.name || "изображение"); els.input.focus(); };
+      reader.readAsDataURL(file);
+      return;
+    }
+    var name = file.name || "файл";
+    var isText = /^text\//i.test(file.type || "") || /\.(txt|md|markdown|csv|tsv|json|js|mjs|cjs|ts|tsx|jsx|py|cs|java|cpp|h|hpp|c|html?|css|xml|yml|yaml|log|bat|cmd|ps1|sh|ini|cfg|conf|env|sql|toml)$/i.test(name);
+    if (!isText) { alert("Поддерживаются изображения и текстовые файлы (txt, md, csv, json, код и т.п.)."); return; }
+    if (file.size > 2 * 1024 * 1024) { alert("Текстовый файл больше 2 МБ — уменьшите его."); return; }
+    var tr = new FileReader();
+    tr.onload = function () { setPendingFile(String(tr.result || ""), name); els.input.focus(); };
+    tr.readAsText(file);
   }
 
   function rememberCommand(text) {
@@ -2192,7 +2233,7 @@
 
   function send(text, force) {
     text = String(text || "").trim();
-    if ((!text && !pendingImage) || busy) return;
+    if ((!text && !pendingImage && !pendingFile) || busy) return;
 
     els.input.value = "";
     autoGrow();
@@ -2202,9 +2243,16 @@
       setPendingImage(null);
       return runVision(text, p.data);
     }
-    if (!force && rememberCommand(text)) return;
+    var routeText = text;
+    if (pendingFile) {
+      var pf = pendingFile;
+      setPendingFile(null);
+      if (!text) text = "Кратко опиши и проанализируй этот файл";
+      text = text + "\n\n---\nПрикреплённый файл «" + pf.name + "»:\n```\n" + String(pf.text || "").slice(0, 14000) + "\n```";
+    }
+    if (!force && rememberCommand(routeText)) return;
 
-    var m = force ? "chat" : ((settings.advanced && mode !== "chat") ? mode : autoRoute(text));
+    var m = force ? "chat" : ((settings.advanced && mode !== "chat") ? mode : autoRoute(routeText));
 
     if (m === "image") return runImage(text, false);
     if (m === "video") return runVideo(text);
@@ -2635,7 +2683,7 @@
     });
     composerForm.addEventListener("drop", function (e) {
       var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f && /^image\//i.test(f.type || "")) { e.preventDefault(); readImageFile(f); }
+      if (f) { e.preventDefault(); readImageFile(f); }
     });
   }
   applyAdvanced();
@@ -2698,6 +2746,7 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && !els.artifact.hidden) closeArtifact();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); newChat(); }
   });
 
   function exportChat() {

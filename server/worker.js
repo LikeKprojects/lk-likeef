@@ -59,7 +59,8 @@ const BASE_PROMPT =
   "извинений, повторения вопроса и «конечно, давай сделаем». Сразу суть.\n" +
   "Простые вопросы — 1–3 предложения. Длинно — только если просят код, план, инструкцию или файл.\n" +
   "Факты не выдумывай. Если не знаешь или не уверен — скажи прямо.\n" +
-  "Оформляй markdown: короткие списки, **жирный** только для главного.\n\n" +
+  "Оформляй markdown: короткие списки, **жирный** только для главного; для сравнений и характеристик используй markdown-таблицы.\n" +
+  "Если пользователь приложил файл (блок «Прикреплённый файл …»), опирайся на его содержимое.\n\n" +
   "Артефакты:\n" +
   "• Код — в блоке ```язык, первая строка — имя файла комментарием: `// script.js`, `<!-- index.html -->`, `# main.py`.\n" +
   "• Игра или сайт — один самодостаточный HTML-файл: HTML + CSS + JS вместе, без внешних библиотек, CDN и запросов в сеть. " +
@@ -763,6 +764,8 @@ async function handleChatStream(request, env, cors) {
     }
   }
   const messages = buildMessages(body || {});
+  const effortPrompt = String((body && body.prompt) || "");
+  const effort = (effortPrompt.length > 350 || /(объясни|докажи|сравни|проанализируй|спланируй|почему|как работает|алгоритм|архитектур|исправь|ошибк|код|задач|план|исследуй|придумай)/i.test(effortPrompt)) ? "medium" : "low";
   const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
 
   // 1. Workers AI: сильная модель первой, затем быстрые запасные — каждая с таймаутом на первый токен.
@@ -788,7 +791,7 @@ async function handleChatStream(request, env, cors) {
       try {
         const smartPromise = (async () => {
           try {
-            return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000, reasoning_effort: "low" });
+            return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000, reasoning_effort: effort });
           } catch (e1) {
             return await env.AI.run(SMART_MODEL, { messages, max_tokens: big ? 8000 : 3000 });
           }
@@ -824,7 +827,7 @@ async function handleChatStream(request, env, cors) {
               let res;
               try {
                 res = await Promise.race([
-                  env.AI.run(model, { messages: msgs, max_tokens: big ? 8000 : 3000, reasoning_effort: "low" }),
+                  env.AI.run(model, { messages: msgs, max_tokens: big ? 8000 : 3000, reasoning_effort: effort }),
                   new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 45000))
                 ]);
               } catch (e0) {
