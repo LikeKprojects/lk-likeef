@@ -97,6 +97,7 @@ const MODE_PROMPTS = {
     "Application.EnableVisualStyles(), Application.SetCompatibleTextRenderingDefault(false) и Application.Run(form); " +
     "без NuGet, без внешних файлов, картинок, БД и сети; интерфейс создавай кодом, размер окна задавай явно. " +
     "Разрешены только System.Windows.Forms, System.Drawing и стандартные типы: не используй System.Data, System.IO, System.Net, System.Xml. " +
+    "Для таймера используй System.Windows.Forms.Timer (пиши System.Windows.Forms.Timer явно или подключай только System.Windows.Forms; не смешивай using System.Threading и using System.Windows.Forms с Timer — иначе ошибка CS0104). " +
     "Первая строка блока — имя файла, например // Calculator.cs. После блока — одна короткая строка, что делает программа. " +
     "Не задавай уточняющих вопросов и не переспрашивай: если детали не указаны, выбери самый простой, но красивый и полностью законченный вариант сам и сразу верни готовый код.",
   game:

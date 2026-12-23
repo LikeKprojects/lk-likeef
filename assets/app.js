@@ -782,7 +782,34 @@
   }
 
   /* Чинит типичную ошибку CS8803: код верхнего уровня после классов (часто [STAThread] static void Main()). */
+  function fixCSharpAmbiguousTimer(code) {
+    try {
+      var s = String(code || "");
+      var masked = maskCSharp(s);
+      if (!/\bTimer\b/.test(masked)) return s;
+      var hasWin = /using\s+System\.Windows\.Forms\s*;/.test(masked);
+      var hasOther = /using\s+System\.Threading\s*;/.test(masked) || /using\s+System\.Timers\s*;/.test(masked);
+      if (!hasWin || !hasOther) return s;
+      var re = /\bTimer\b/g;
+      var m;
+      var hits = [];
+      while ((m = re.exec(masked))) {
+        var before = m.index > 0 ? masked.charAt(m.index - 1) : "";
+        if (before === ".") continue;
+        hits.push(m.index);
+      }
+      for (var i = hits.length - 1; i >= 0; i--) {
+        s = s.slice(0, hits[i]) + "System.Windows.Forms.Timer" + s.slice(hits[i] + 5);
+      }
+      return s;
+    } catch (e) { return code; }
+  }
+
   function sanitizeCSharp(code) {
+    return fixCSharpAmbiguousTimer(sanitizeCSharpCore(code));
+  }
+
+  function sanitizeCSharpCore(code) {
     var s = String(code || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
     s = s.replace(/^\s*```[a-zA-Z#+]*\s*\n/, "").replace(/\n\s*```\s*$/, "");
     try {
@@ -862,7 +889,7 @@
       apk: "Исправь код и верни полный файл MainActivity.java для Android (package com.lk.app; public class MainActivity extends android.app.Activity; только android.* и java.*, без androidx, без XML и R.*)"
     }[lang] || "Исправь код и верни полный файл";
     var fence = lang === "csharp" ? "csharp" : (lang === "python" ? "python" : "java");
-    var hint = lang === "csharp" ? " Обязательно: весь код и точка входа [STAThread] public static void Main() — ВНУТРИ класса (например, class Program). Не используй инструкции верхнего уровня (top-level statements) и не пиши ничего после закрывающей скобки класса — это ошибка CS8803. Верни полный исправленный файл заново." : "";
+    var hint = lang === "csharp" ? " Обязательно: весь код и точка входа [STAThread] public static void Main() — ВНУТРИ класса (например, class Program). Не используй инструкции верхнего уровня (top-level statements) и не пиши ничего после закрывающей скобки класса — это ошибка CS8803. Для таймера используй System.Windows.Forms.Timer (не подключай using System.Threading или пиши System.Threading.Timer полностью — иначе CS0104). Верни полный исправленный файл заново." : "";
     var prompt = "Сборка программы не удалась. " + spec + " в одном блоке ```" + fence + ". Только код, без пояснений." + hint + "\n\n" +
       "Ошибки сборки:\n" + String(log).slice(-1500) +
       "\n\nТекущий код:\n```" + fence + "\n" + code + "\n```";
