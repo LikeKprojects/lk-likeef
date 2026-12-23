@@ -3,7 +3,7 @@
 
   var FALLBACK_API = "https://likeef-api.likeef.workers.dev";
   var BUILDER_DEFAULT = window.LIKEEF_HOST || "http://127.0.0.1:57321";
-  var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-builder/releases/latest";
+  var BUILDER_DOWNLOAD = "https://github.com/LikeKprojects/lk-desktop/releases/latest";
   var CLOUD_HOME = "https://likekprojects.github.io/LikeMIG/";
   var LS_CHATS = "likeef.chats.v2";
   var LS_SET = "likeef.settings.v2";
@@ -630,19 +630,15 @@
     }
 
     if (b.state === "offline") {
-      box.appendChild(el("div", "build__title", "Компьютер недоступен: LK Agent не запущен"));
+      box.appendChild(el("div", "build__title", "LikeEF.exe не запущен на этом компьютере"));
       var p1 = el("div", "build__meta");
-      p1.textContent = "Скачайте LK Agent, запустите LK-Builder.exe и нажмите «Собрать снова». Окно Agent можно свернуть.";
+      p1.textContent = "Сборка идёт локально через LikeEF.exe. Откройте LikeEF.exe на этом ПК (значок в трее) — сборка продолжится сама, как только он появится.";
       box.appendChild(p1);
-      var link = el("a", "btn btn--ghost", "Скачать LK Agent");
-      link.href = BUILDER_DOWNLOAD;
-      link.target = "_blank";
-      link.rel = "noopener";
-      box.appendChild(link);
       var again = el("button", "tool-btn", "Собрать снова");
       again.type = "button";
       again.addEventListener("click", function () { retryBuild(index); });
       box.appendChild(again);
+      startWaitAgent(index);
       return box;
     }
 
@@ -908,10 +904,20 @@
     refresh(aiIndex);
     saveChats();
 
+    var agentOk = false;
     try {
       var health = await fetchBuilder("/health", {}, 2500);
-      if (!health.ok) throw new Error("offline");
-    } catch (e) {
+      agentOk = !!health.ok;
+    } catch (e) { agentOk = false; }
+    if (!agentOk) {
+      try {
+        if (await findLocalAgent()) {
+          var health2 = await fetchBuilder("/health", {}, 2500);
+          agentOk = !!health2.ok;
+        }
+      } catch (e2) {}
+    }
+    if (!agentOk) {
       msg.build = { state: "offline", code: code, lang: lang };
       refresh(aiIndex);
       saveChats();
@@ -993,6 +999,57 @@
   }
 
   var aliveCache = { at: 0, ok: false };
+  async function findLocalAgent() {
+    if (settings.useCloudAgent) return "";
+    var base = String(settings.builderUrl || BUILDER_DEFAULT);
+    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/i.test(base)) return "";
+    var probes = [];
+    for (var p = 57321; p <= 57340; p++) {
+      (function (port) {
+        var ctrl = new AbortController();
+        var t = setTimeout(function () { ctrl.abort(); }, 900);
+        probes.push(fetch("http://127.0.0.1:" + port + "/health", { signal: ctrl.signal }).then(function (r) {
+          clearTimeout(t);
+          return r.ok ? "http://127.0.0.1:" + port : "";
+        }).catch(function () { clearTimeout(t); return ""; }));
+      })(p);
+    }
+    var res = await Promise.all(probes);
+    for (var i = 0; i < res.length; i++) {
+      if (res[i]) {
+        settings.builderUrl = res[i];
+        saveSettings();
+        aliveCache = { at: 0, ok: false };
+        return res[i];
+      }
+    }
+    return "";
+  }
+
+  var waitAgentTimer = null;
+  function startWaitAgent(index) {
+    if (waitAgentTimer) return;
+    var tries = 0;
+    waitAgentTimer = setInterval(async function () {
+      tries++;
+      var chat = getChat();
+      var m = chat && chat.messages[index];
+      if (!m || !m.build || m.build.state !== "offline" || tries > 60) {
+        clearInterval(waitAgentTimer);
+        waitAgentTimer = null;
+        return;
+      }
+      if (busy) return;
+      var ok = false;
+      try { ok = await builderAlive(); } catch (e) {}
+      if (ok) {
+        clearInterval(waitAgentTimer);
+        waitAgentTimer = null;
+        retryBuild(index);
+      }
+    }, 3000);
+  }
+
   async function builderAlive() {
     if (Date.now() - aliveCache.at < 4000) return aliveCache.ok;
     try {
@@ -1000,6 +1057,15 @@
       aliveCache = { at: Date.now(), ok: !!r.ok };
     } catch (e) {
       aliveCache = { at: Date.now(), ok: false };
+    }
+    if (!aliveCache.ok) {
+      try {
+        var found = await findLocalAgent();
+        if (found) {
+          var r2 = await fetchBuilder("/health", {}, 1500);
+          aliveCache = { at: Date.now(), ok: !!r2.ok };
+        }
+      } catch (e2) {}
     }
     return aliveCache.ok;
   }
@@ -1796,7 +1862,7 @@
 
     try {
       var ok = await builderAlive();
-      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe.");
+      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe на этом компьютере (значок в трее).");
       var body = ttsTextFrom(text);
       var res = await fetchBuilder("/agent/tts", {
         method: "POST",
@@ -1877,7 +1943,7 @@
 
     try {
       var ok = await builderAlive();
-      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe.");
+      if (!ok) throw new Error("LK Agent не запущен — откройте LikeEF.exe на этом компьютере (значок в трее).");
       var res = await fetchRetry(api() + "/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1954,7 +2020,7 @@
     var chat = ensureChat();
     pushMessage(chat, { role: "user", content: text });
     els.thread.appendChild(messageNode(chat.messages[chat.messages.length - 1], chat.messages.length - 1));
-    var idx = pushMessage(chat, { role: "assistant", content: "", error: "Для действий на компьютере нужен LK Agent — откройте LikeEF.exe (он уже внутри) или запустите LK-Builder.exe. Скачать: " + BUILDER_DOWNLOAD });
+    var idx = pushMessage(chat, { role: "assistant", content: "", error: "Для действий на компьютере откройте LikeEF.exe на этом ПК (значок в трее) — он сразу подключится. Скачать LikeEF: " + BUILDER_DOWNLOAD });
     els.thread.appendChild(messageNode(chat.messages[idx], idx));
     setWelcome(false);
     scrollToBottom(true);
