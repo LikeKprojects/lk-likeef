@@ -61,6 +61,13 @@ const BASE_PROMPT =
   "Факты не выдумывай. Если не знаешь или не уверен — скажи прямо.\n" +
   "Оформляй markdown: короткие списки, **жирный** только для главного; для сравнений и характеристик используй markdown-таблицы.\n" +
   "Если пользователь приложил файл (блок «Прикреплённый файл …»), опирайся на его содержимое.\n\n" +
+  "Понимание запроса:\n" +
+  "• Сначала молча определи, что на самом деле хочет пользователь: цель, формат результата и подразумеваемый контекст. " +
+  "Короткие, обрывочные, с опечатками, сленгом или намёками сообщения понимай по смыслу и по истории диалога, а не по отдельным словам.\n" +
+  "• Если просьба допускает несколько трактовок — выбери самую полезную и естественную, подразумеваемые детали заполни разумными значениями и сразу дай готовый результат. " +
+  "Не отвечай встречным вопросом вместо ответа.\n" +
+  "• На вопросы «что такое …?», «как работает …?», «почему …?» отвечай объяснением, а не созданием файла или программы.\n" +
+  "• «Сделай как умеешь», «удиви», «сделай красиво» — прояви инициативу и сделай лучший законченный вариант.\n\n" +
   "Артефакты:\n" +
   "• Код — в блоке ```язык, первая строка — имя файла комментарием: `// script.js`, `<!-- index.html -->`, `# main.py`.\n" +
   "• Игра или сайт — один самодостаточный HTML-файл: HTML + CSS + JS вместе, без внешних библиотек, CDN и запросов в сеть. " +
@@ -69,7 +76,7 @@ const BASE_PROMPT =
   "Внутри файла не должно быть пояснений — только сам код или содержимое.\n" +
   "Если просят собрать программу в EXE — верни один компилируемый файл Program.cs на C# (WinForms, .NET 10), " +
   "приложение само отправит его локальному сборщику. Для простых страниц и игр по-прежнему давай HTML-файл.\n" +
-  "Если задача непонятна — задай один короткий уточняющий вопрос.";
+  "Уточняй только если выполнить действительно невозможно без конкретных данных (например, нужно выбрать между несколькими существующими файлами), и задай один короткий вопрос по делу.";
 
 const MODE_PROMPTS = {
   agent:
@@ -764,9 +771,10 @@ async function handleChatStream(request, env, cors) {
     }
   }
   const messages = buildMessages(body || {});
-  const effortPrompt = String((body && body.prompt) || "");
-  const effort = (effortPrompt.length > 350 || /(объясни|докажи|сравни|проанализируй|спланируй|почему|как работает|алгоритм|архитектур|исправь|ошибк|код|задач|план|исследуй|придумай)/i.test(effortPrompt)) ? "medium" : "low";
+  const effortPrompt = String((body && body.prompt) || "").trim();
+  const trivialPrompt = /^(привет|здравствуй|хай|ку|доброе утро|добрый день|добрый вечер|как дела|как ты|спасибо|благодарю|пока|ок|окей|хорошо|спасибо большое)[\s!.,?)]*$/i.test(effortPrompt);
   const big = chatMode === "game" || chatMode === "site" || chatMode === "file" || chatMode === "exe" || chatMode === "agent" || chatMode === "apk" || chatMode === "script" || chatMode === "datapack";
+  const effort = trivialPrompt ? "low" : (big || effortPrompt.length > 600 ? "high" : "medium");
 
   // 1. Workers AI: сильная модель первой, затем быстрые запасные — каждая с таймаутом на первый токен.
   const SMART_MODEL = env.AI_SMART_MODEL || "@cf/openai/gpt-oss-120b";
@@ -918,12 +926,22 @@ async function handleChat(request, env, cors) {
 
   const messages = buildMessages(body || {});
   const wanted = String((body && body.model) || "").trim();
-  if (wanted && wanted !== "auto" && env.AI && CHAT_MODELS.some((m) => m.id === wanted)) {
-    try {
-      const res = await env.AI.run(wanted, Object.assign({ messages: messages, max_tokens: 4000 }, wanted === "@cf/openai/gpt-oss-120b" ? { reasoning_effort: "low" } : {}));
-      const txt = aiText(res).trim();
-      if (txt) return json({ answer: txt, provider: "cloudflare:" + wanted }, 200, Object.assign({}, cors, { "X-Provider": "cloudflare:" + wanted }));
-    } catch (e) {}
+  const SMART_MODEL = env.AI_SMART_MODEL || "@cf/openai/gpt-oss-120b";
+  if (env.AI) {
+    const target = (wanted && wanted !== "auto" && CHAT_MODELS.some((m) => m.id === wanted))
+      ? wanted
+      : ((!wanted || wanted === "auto") ? SMART_MODEL : "");
+    if (target) {
+      try {
+        const opts = Object.assign({ messages: messages, max_tokens: 4000 }, /gpt-oss/i.test(target) ? { reasoning_effort: "medium" } : {});
+        const res = await Promise.race([
+          env.AI.run(target, opts),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("smart timeout")), 45000))
+        ]);
+        const txt = aiText(res).trim();
+        if (txt) return json({ answer: txt, provider: "cloudflare:" + target }, 200, Object.assign({}, cors, { "X-Provider": "cloudflare:" + target }));
+      } catch (e) {}
+    }
   }
   const chain = providerChain(env);
   if (!chain.length) {
